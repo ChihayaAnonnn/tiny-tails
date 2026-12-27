@@ -6,7 +6,7 @@ using System.Linq;
 using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Web.Script.Serialization;
+using System.Text.Json;
 
 /// One language file: Languages/*.json inside the app, or one somebody added themselves. It only ever holds text.
 sealed class Language
@@ -18,17 +18,33 @@ sealed class Language
     /// Anyone can write one of these files, so nothing in it is trusted: wrong kinds, huge texts and lost {words} are left out.
     public Language(string json, string id, string file = null, Dictionary<string, string> english = null)
     {
-        Dictionary<string, object> j = null;
-        try { if (json.Length < 1000000) j = new JavaScriptSerializer().DeserializeObject(json.TrimStart('\uFEFF')) as Dictionary<string, object>; } catch (Exception e) when (e is ArgumentException || e is InvalidOperationException) { }
-        if (j == null) throw new Problem("language.badJson");
-        string Line(string k) { var s = new string(((j.TryGetValue(k, out var v) ? v as string : null) ?? "").Where(c => !char.IsControl(c)).ToArray()).Trim(); return s.Length > 40 ? s.Substring(0, 40) : s; }
-        name = Line("language"); code = Line("code"); author = Line("author"); this.id = id; this.file = file; texts = new Dictionary<string, string>();
-        foreach (var p in (j.TryGetValue("texts", out var t) ? t as Dictionary<string, object> : null) ?? new Dictionary<string, object>())
-            if (p.Value is string s)
+        if (json.Length >= 1000000) throw new Problem("language.badJson");
+        this.id = id; this.file = file;
+        // JsonElement decodes strings lazily, so invalid Unicode can fail during property access.
+        try { Read(JsonSerializer.Deserialize<JsonElement>(json.TrimStart('\uFEFF')), english); }
+        catch (Exception e) when (e is JsonException or InvalidOperationException) { throw new Problem("language.badJson"); }
+    }
+
+    void Read(JsonElement j, Dictionary<string, string> english)
+    {
+        if (j.ValueKind != JsonValueKind.Object) throw new Problem("language.badJson");
+        string Line(string k)
+        {
+            if (!j.TryGetProperty(k, out var v) || v.ValueKind != JsonValueKind.String) return "";
+            string s = new string(v.GetString().Where(c => !char.IsControl(c)).ToArray()).Trim();
+            return s.Length > 40 ? s.Substring(0, 40) : s;
+        }
+        name = Line("language"); code = Line("code"); author = Line("author"); texts = new Dictionary<string, string>();
+        if (j.TryGetProperty("texts", out var t) && t.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var p in t.EnumerateObject())
             {
-                if (english != null && (!(english.TryGetValue(p.Key, out var o) || english.TryGetValue(Base(p.Key), out o)) || string.IsNullOrWhiteSpace(s) || s.Length > 600 || !Slots(o).IsSubsetOf(Slots(s)))) continue;
-                texts[p.Key] = s;
+                if (p.Value.ValueKind != JsonValueKind.String) continue;
+                string s = p.Value.GetString();
+                if (english != null && (!(english.TryGetValue(p.Name, out var o) || english.TryGetValue(Base(p.Name), out o)) || string.IsNullOrWhiteSpace(s) || s.Length > 600 || !Slots(o).IsSubsetOf(Slots(s)))) continue;
+                texts[p.Name] = s;
             }
+        }
         if (name == "" || texts.Count == 0) throw new Problem("language.badEmpty");
     }
     public static string Base(string k) => k.EndsWith(".mac") ? k.Substring(0, k.Length - 4) : k.EndsWith(".windows") ? k.Substring(0, k.Length - 8) : k;

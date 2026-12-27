@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
-using System.Web.Script.Serialization;
+using System.Text.Json;
 using Microsoft.Win32;
 
 static class Store
@@ -11,10 +11,13 @@ static class Store
     /// Tests set CATCURSOR_DIR and get their own settings, so they never touch the real ones.
     public static readonly string Folder = Environment.GetEnvironmentVariable("CATCURSOR_DIR") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Cat Cursor");
     static Store() { Directory.CreateDirectory(Folder); }
+    // Settings use public fields, including in existing .NET Framework installations.
+    internal static readonly JsonSerializerOptions Json = new() { IncludeFields = true, PropertyNameCaseInsensitive = true };
+
     public static void Write(string name, object o)
     {
         string p = Path.Combine(Folder, name), t = p + ".new";
-        File.WriteAllText(t, new JavaScriptSerializer().Serialize(o));
+        File.WriteAllText(t, JsonSerializer.Serialize(o, Json));
         if (File.Exists(p)) File.Replace(t, p, null); else File.Move(t, p);
     }
 }
@@ -42,11 +45,11 @@ sealed class Model
 
     public Model()
     {
-        var js = new JavaScriptSerializer(); string s = Path.Combine(Store.Folder, "settings.json"), l = Path.Combine(Store.Folder, "styles.json");
-        try { if (File.Exists(s)) set = js.Deserialize<Settings>(File.ReadAllText(s)) ?? set; } catch (Exception e) when (e is ArgumentException || e is InvalidOperationException || e is IOException) { }
+        string s = Path.Combine(Store.Folder, "settings.json"), l = Path.Combine(Store.Folder, "styles.json");
+        try { if (File.Exists(s)) set = JsonSerializer.Deserialize<Settings>(File.ReadAllText(s), Store.Json) ?? set; } catch (Exception e) when (e is JsonException or InvalidOperationException or IOException or UnauthorizedAccessException) { }
         set.size = Math.Max(36, Math.Min(150, set.size)); set.opacity = Math.Max(0.3, Math.Min(1, set.opacity)); set.soundVolume = Math.Max(0.05, Math.Min(1, set.soundVolume));
         Lang.Use(set.language); Red = set.look != "parts";
-        try { if (File.Exists(l)) custom.AddRange(js.Deserialize<List<Dictionary<string, object>>>(File.ReadAllText(l)).Select(Style.FromJson)); }
+        try { if (File.Exists(l)) custom.AddRange(JsonSerializer.Deserialize<JsonElement[]>(File.ReadAllText(l)).Select(Style.FromJson)); }
         catch (Exception e) when (!(e is OutOfMemoryException)) { custom.Clear(); try { File.Copy(l, Path.Combine(Store.Folder, "styles-unreadable-" + DateTime.Now.ToString("yyyyMMddHHmmss") + ".json")); } catch (IOException) { } }
         now = Find();
     }

@@ -11,7 +11,7 @@ using System.Windows.Threading;
 
 static class Program
 {
-    public static readonly string Exe = Process.GetCurrentProcess().MainModule.FileName;
+    public static readonly string Exe = Environment.ProcessPath ?? throw new InvalidOperationException("Missing executable path");
     const string Id = @"Local\CatCursor.App";
     static Tray tray;
 
@@ -20,6 +20,7 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
+        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         string After(string flag) { int i = Array.IndexOf(args, flag); return i >= 0 && i + 1 < args.Length ? args[i + 1] : null; }
         if (After("--guard") is string pid) return Guard(int.Parse(pid));
         bool testing = args.Any(a => a.EndsWith("test") || a == "--sheet" || a == "--icon");

@@ -13,16 +13,21 @@ jobs:
     env: { CATCURSOR_DIR: '${{ github.workspace }}\settings' }
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
       - name: Build
         run: |
-          dotnet build -c Release -o out -nologo -v q
+          dotnet build -c Release -o bin/icon-builder -nologo -v q
           if ($LASTEXITCODE) { exit 1 }
           mkdir ../shots, ../settings -Force | Out-Null
           if (!(Test-Path cat.ico)) {
-            $p = Start-Process "out/Cat Cursor.exe" -ArgumentList '--icon', 'cat.ico' -Wait -PassThru
+            $p = Start-Process "bin/icon-builder/Cat Cursor.exe" -ArgumentList '--icon', 'cat.ico' -Wait -PassThru
             if ($p.ExitCode) { Get-Content "$env:TEMP/catcursor-error.txt"; exit 1 }
-            Copy-Item cat.ico ../shots; dotnet build -c Release -o out -nologo -v q
+            Copy-Item cat.ico ../shots
           }
+          dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o out -nologo -v q
+          if ($LASTEXITCODE) { exit 1 }
           Get-ChildItem out | Format-Table Name, Length
       - name: Test
         run: |

@@ -5,6 +5,7 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Windows.Threading;
 
@@ -116,9 +117,13 @@ static class SelfTest
         Check("hard shake sounds once", Cues(1.6, (t, i) => At(500 + 150 * Math.Sin(t * 2 * Math.PI * 4), 500)).SequenceEqual(new[] { Act.fall })); Check("moving and resting are silent", Cues(60, (t, i) => At(500 + Math.Min(400, 300 * t), 500)).Count == 0);
         var broken = Sounds.Broken(); Check("every sound is there", broken.Length == 0, string.Join(" ", broken));
         f = Fresh(); Go(0.6, f, (t, i) => At(900, 500)); Go(1.5, f, (t, i) => At(900, 500)); Check("turns back to face you", M.abs(M.wrapAngle(f.anim.heading + 0.8f)) < 0.1f, f.anim.heading);
-        var js = new System.Web.Script.Serialization.JavaScriptSerializer(); int lost = 0;
-        for (int i = 0; i < 200; i++) { var r = Style.Surprise(); if (Style.FromJson(js.Deserialize<Dictionary<string, object>>(js.Serialize(r.ToJson()))).Key != r.Key) lost++; } Check("styles survive saving", lost == 0, lost);
-        var mac = Style.FromJson(js.Deserialize<Dictionary<string, object>>("{\"id\":\"X\",\"name\":\"From a Mac\",\"animal\":\"fox\",\"pattern\":2,\"accessory\":\"bow\",\"fluff\":2.4000000953674316,\"nose\":true,\"emoji\":\"\U0001F438\"}")); Check("opens a style made on a Mac", mac.animal == Animal.fox && mac.pattern == Pattern.tuxedo && mac.accessory == Accessory.bow && mac.nose);
+        int lost = 0;
+        for (int i = 0; i < 200; i++) { var r = Style.Surprise(); if (Style.FromJson(JsonSerializer.SerializeToElement(r.ToJson(), Store.Json)).Key != r.Key) lost++; } Check("styles survive saving", lost == 0, lost);
+        var mac = Style.FromJson(JsonSerializer.Deserialize<JsonElement>("{\"id\":\"X\",\"name\":\"From a Mac\",\"animal\":\"fox\",\"pattern\":2,\"accessory\":\"bow\",\"fluff\":2.4000000953674316,\"nose\":true,\"emoji\":\"\U0001F438\"}")); Check("opens a style made on a Mac", mac.animal == Animal.fox && mac.pattern == Pattern.tuxedo && mac.accessory == Accessory.bow && mac.nose);
+        var legacy = JsonSerializer.Deserialize<Settings>("""{"sounds":true,"soundVolume":0.35,"size":88,"language":"zh-Hans"}""", Store.Json);
+        Check("reads existing Windows settings and keeps defaults for omitted fields", legacy.sounds && legacy.soundVolume == .35 && legacy.size == 88 && legacy.language == "zh-Hans" && legacy.hidePointer);
+        var saved = JsonSerializer.SerializeToElement(mac.ToJson(), Store.Json);
+        Check("preserves cross-platform style encoding", saved.GetProperty("pattern").GetInt32() == 2 && saved.GetProperty("animal").GetString() == "fox" && saved.GetProperty("accessory").GetString() == "bow");
         Check("new settings start muted", !new Settings().sounds);
         var a1 = new Model(); a1.SetSounds(false);
         int changes = 0; a1.Changed += () => changes++;
@@ -142,6 +147,8 @@ static class SelfTest
         Check("a copy of a copy keeps its name", Model.CopyName("Ours") == "Ours à moi" && Model.CopyName("Ours à moi") == "Ours à moi"); Check("fills in words", Lang.L("delete.ask", "name", "{name} $1") == "Supprimer « {name} $1 » ?");
         Language Read(string t) { try { return new Language(t, "t", null, en); } catch (Language.Problem) { return null; } }
         var bits = Read("{\"language\":\"Test\",\"code\":\"xx\",\"texts\":{\"tab.style\":\"Look\",\"delete.ask\":\"Gone?\",\"nonsense\":\"x\",\"tab.cursor\":5,\"edit.nose\":\" \"}}"); Check("keeps only the good lines of a file", bits != null && bits.texts.Count == 1 && bits.texts["tab.style"] == "Look");
+        Check("rejects invalid Unicode in language text", Read("""{"language":"Test","texts":{"tab.style":"\uD800"}}""") == null);
+        Check("rejects invalid Unicode in translation keys", Read("""{"language":"Test","texts":{"\uD800":"Test","tab.style":"Style"}}""") == null);
         Check("refuses broken files", Read("{") == null && Read("[]") == null && Read("{\"texts\":{\"tab.style\":\"x\"}}") == null && Read("{\"language\":\"A\",\"texts\":{}}") == null); Check("the file to translate opens again", Read(Lang.Template())?.texts.Count == en.Count && Lang.Template().Contains("My language"));
         string mineFile = Path.Combine(Store.Folder, "in.txt"); File.WriteAllText(mineFile, "{\"language\":\"Nederlands\",\"code\":\"nl\",\"author\":\"../../An na\",\"texts\":{\"tab.style\":\"Stijl\"}}"); var nl = Lang.Add(mineFile); int had = Lang.All.Count; Lang.Add(mineFile);
         b1.Speak(nl.id); Check("somebody's own language works", Lang.L("tab.style") == "Stijl" && Lang.L("tab.cursor") == "Cursor" && Finds("nl-BE") == nl.id, nl.id); Check("its file stays in its folder", Path.GetFullPath(Path.GetDirectoryName(nl.file)) == Path.GetFullPath(Lang.Folder)); Check("adding it again replaces it", Lang.All.Count == had);
@@ -200,17 +207,15 @@ static class SelfTest
         File.WriteAllText(Path.Combine(dir, "screen.txt"), log.ToString()); return ok;
     }
 
-    /// If a test gets stuck, writes down what every step was doing instead of just timing out.
-    static string step = "start";
+    /// Report the last step and UI thread state if a test times out.
+    static volatile string step = "start";
     static void Watch(string file, int seconds)
     {
         var main = Thread.CurrentThread;
         new Thread(() =>
         {
             Thread.Sleep(seconds * 1000);
-#pragma warning disable 618
-            string where; try { main.Suspend(); where = new System.Diagnostics.StackTrace(main, false).ToString(); } catch (Exception e) { where = e.Message; } finally { try { main.Resume(); } catch (ThreadStateException) { } }
-#pragma warning restore 618
+            string where = $"UI thread {main.ManagedThreadId}: {main.ThreadState}";
             File.WriteAllText(file, log + "FAIL stuck at " + step + "\n" + where); Environment.Exit(4);
         }) { IsBackground = true }.Start();
     }

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
 using System.Reflection;
+using System.Text.Json;
 
 // Member names match the Mac app's styles.json, so styles can be shared between the two.
 enum Animal { cat, fox, bunny, bear, dog, picture }
@@ -68,15 +69,23 @@ sealed class Style
         }
         return d;
     }
-    public static Style FromJson(IDictionary<string, object> d)
+    // Mac and older Windows files store pattern as a number and the other enums as names.
+    public static Style FromJson(JsonElement data)
     {
         var s = new Style();
         foreach (var f in Fields)
         {
-            if (!d.TryGetValue(f.Name, out var v) || v == null) continue;
-            if (f.FieldType.IsEnum) { var e = Enum.Parse(f.FieldType, Convert.ToString(v)); if (Enum.IsDefined(f.FieldType, e)) f.SetValue(s, e); }
-            else if (f.FieldType == typeof(float)) { var x = Convert.ToSingle(v); if (!float.IsNaN(x) && !float.IsInfinity(x)) f.SetValue(s, x); }
-            else f.SetValue(s, Convert.ChangeType(v, f.FieldType));
+            if (!data.TryGetProperty(f.Name, out var v) || v.ValueKind == JsonValueKind.Null) continue;
+            if (f.FieldType.IsEnum)
+            {
+                if (Enum.TryParse(f.FieldType, v.ToString(), out var e) && Enum.IsDefined(f.FieldType, e)) f.SetValue(s, e);
+            }
+            else if (f.FieldType == typeof(float))
+            {
+                if (v.TryGetSingle(out var x) && float.IsFinite(x)) f.SetValue(s, x);
+            }
+            else if (f.FieldType == typeof(bool)) f.SetValue(s, v.GetBoolean());
+            else f.SetValue(s, v.GetString());
         }
         return s;
     }

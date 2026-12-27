@@ -21,7 +21,9 @@ Your mouse pointer, replaced by a little cat that runs after your mouse. Or a fo
 1. Download the zip, right-click it and choose **Extract All**.
 2. Open **Cat Cursor.exe**. Windows shows a blue warning, because the app isn't signed (that needs a paid certificate). Click **More info > Run anyway**.
 
-There is nothing else to install. The cat's icon sits next to the clock, and Control-Alt-Shift-C turns it on or off. To remove the app, quit it from that icon and delete the file.
+The upstream download above is the original Windows build. For this fork’s framework-dependent builds, install the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) for Windows x64.
+
+The cat's icon sits next to the clock, and Control-Alt-Shift-C turns it on or off. To remove the app, quit it from that icon and delete the file.
 
 ## Turning it off
 
@@ -85,7 +87,18 @@ The settings come in two designs, red yarn and golden cat parts. Switch between 
 | `Play.swift` | The two designs of the settings, and the Mac menu |
 | `Lang.swift` | Languages, with one file each in `Languages/` |
 
-The Windows version is in `windows/` (C#, no extra packages). `dotnet build windows` makes it on a Windows PC, and GitHub builds and tests every change.
+### Build on Windows
+
+Install the .NET 10 SDK on Windows. From the repository root, run `dotnet build windows -c Release`. Keep the files in `windows/bin/Release/net10.0-windows/` together when running this build.
+
+To create a single Windows x64 executable with the app icon, run these PowerShell commands from the repository root after building.
+
+```powershell
+Start-Process 'windows/bin/Release/net10.0-windows/Cat Cursor.exe' -ArgumentList '--icon', 'windows/cat.ico' -Wait
+dotnet publish windows -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o windows/out
+```
+
+The executable in `windows/out/` needs the .NET 10 Desktop Runtime. For a larger standalone file, replace `--self-contained false` with `--self-contained true -p:IncludeNativeLibrariesForSelfExtract=true`.
 
 On a Mac, your own styles are saved in `~/Library/Application Support/Cat Cursor/styles.json`. `CATCURSOR_DIR=$(mktemp -d) "build/Cat Cursor.app/Contents/MacOS/CatCursor" --logictest` runs the checks without moving your pointer. `promo/` draws the video and pictures, and `promo/sound.py` makes every sound and the music.
 
