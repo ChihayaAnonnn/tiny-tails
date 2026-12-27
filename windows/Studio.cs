@@ -61,7 +61,7 @@ sealed class Studio : Window
     readonly PlaySwitch power; readonly Button bone, delete; readonly Button[] tabs = new Button[Tabs.Length]; readonly Border card; readonly Popup talk = new Popup { StaysOpen = false, AllowsTransparency = true, PopupAnimation = PopupAnimation.Fade, Placement = PlacementMode.Bottom }; DateTime hushed; readonly List<Button> looks = new List<Button>();
     static readonly string[,] Names = { { "edit.coat", "coat" }, { "edit.face", "pupilSize" }, { "edit.shape", "ears" }, { "edit.extras", "extras" }, { "edit.sticker", "edge" }, { "tab.cursor", "size" } }; static readonly int[] Tabs = { 0, 1, 2, 3, 4, 5 };
     readonly Dictionary<Act, Button> moves = new Dictionary<Act, Button>();
-    readonly FrameClock preview = new FrameClock();
+    readonly FrameClock backgroundPreview = new FrameClock();
     readonly FrameCache previewCache = new FrameCache();
     WriteableBitmap frame; Surface canvas; TimeSpan last; string shown = "", listed = "", form = ""; Button globe; readonly DispatcherTimer sign = new DispatcherTimer { Interval = TimeSpan.FromSeconds(0.3) }; readonly TextBlock turn; readonly List<Button> pills = new List<Button>(); readonly List<Action> words = new List<Action>();
 
@@ -193,13 +193,17 @@ sealed class Studio : Window
     void Tick(object o, EventArgs e)
     {
         var now = ((RenderingEventArgs)e).RenderingTime; if (now == last || WindowState == WindowState.Minimized) return;
-        if (!preview.Due(now.TotalSeconds, act == Act.idle || act == Act.sit ? 30 : 60)) return;
+        // Follow WPF's composition cadence while editing. The foreground writes to
+        // the same canvas, so a cached background pose is no longer valid.
+        bool foreground = IsActive;
+        if (foreground) previewCache.Clear();
+        else if (!backgroundPreview.Due(now.TotalSeconds, act == Act.idle || act == Act.sit ? 30 : 60)) return;
         float dt = last == TimeSpan.Zero ? 1 / 60f : M.clamp((float)(now - last).TotalSeconds, 0.001f, 0.05f); last = now;
         anim.gait = act == Act.run ? 2.7f : 1.5f; anim.step(dt);
         if (act.Duration() != null && anim.finished) Play(Act.idle);
         double z = 436 / 240.0 * VisualTreeHelper.GetDpi(this).DpiScaleX; int w = (int)(240 * z), h = (int)(220 * z);
         if (canvas == null || canvas.w != w) { canvas?.Dispose(); canvas = new Surface(w, h); frame = new WriteableBitmap(w, h, 96, 96, PixelFormats.Pbgra32, null); stage.Source = frame; }
-        if (!Still.Live(canvas, anim, model.Current, (float)z, 0, 0, bones, previewCache)) return;
+        if (!Still.Live(canvas, anim, model.Current, (float)z, 0, 0, bones, foreground ? null : previewCache)) return;
         Native.GdiFlush(); frame.WritePixels(new Int32Rect(0, 0, w, h), canvas.bits, w * h * 4, w * 4);
     }
 
