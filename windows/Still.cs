@@ -11,13 +11,21 @@ static class Still
     public static readonly RectangleF Whole = new RectangleF(0, 0, 240, 220);
 
     /// Draws the character as it is right now. (ox, oy) is the canvas point at the bottom left corner of the picture.
-    public static void Live(Surface to, Animator a, Style s, float scale, float ox = 0, float oy = 0, bool bones = false)
+    /// Returns false if the last image on this surface can be reused.
+    public static bool Live(Surface to, Animator a, Style s, float scale, float ox = 0, float oy = 0, bool bones = false, FrameCache cache = null)
     {
         bool pic = s.animal == Animal.picture;
         var f = Rig.Build(a.pose, s, a.heading + a.spin, a.eyes, a.act == Act.loading ? M.frac(a.time * 1.1f) : -1, a.time);
+        bool extras = pic || bones || Effects.Active(a);
+        if (cache != null)
+        {
+            if (extras || (a.act != Act.idle && a.act != Act.sit) || a.eyes == EyeMode.dizzy) cache.Clear();
+            else if (cache.Reuse(to, f, s, scale, ox, oy)) return false;
+        }
         if (pic) to.Clear(); else Renderer.Shared.Draw(f, to, scale, ox, oy);
-        if (!pic && !bones && !Effects.Active(a)) return;
+        if (!extras) return true;
         using (var g = Graphics.FromImage(to.bmp)) { Effects.Setup(g, to.h, scale, ox, oy); if (pic) Sticker.Draw(g, a, s); Effects.Draw(g, a, f, s, bones && !pic); }
+        return true;
     }
 
     public static Bitmap Image(Style s, Act act = Act.idle, float t = 0, float heading = -2.3f, float scale = 2, RectangleF? crop = null, float shadow = 1, bool bones = false, Func<Pose, Pose> tweak = null)

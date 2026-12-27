@@ -18,8 +18,56 @@ static class SelfTest
     static Follower Fresh() { var f = new Follower { size = 0.72 }; f.jump(new P2(500, 500)); Go(1.5, f, (t, i) => At(500, 500)); return f; }
     static List<Act> Cues(double secs, Func<double, int, MouseSample> g) { var f = Fresh(); var l = new List<Act>(); for (int i = 0; i < (int)(secs * 60); i++) { f.step(1 / 60.0, g(i / 60.0, i)); if (f.cue is Act a) l.Add(a); } return l; }
 
+    static void FrameTests()
+    {
+        var clock = new FrameClock();
+        int draws = 0;
+        for (int i = 0; i < 1000; i++) if (clock.Due(i / 1000.0, 60)) draws++;
+        Check("60 Hz cap with frequent input", draws == 60, draws);
+        Check("hidden skips rendering, wake draws immediately", !clock.Due(1, 0) && clock.Due(1.001, 60));
+        Check("no catch-up burst after stall", clock.Due(4, 60) && !clock.Due(4.001, 60));
+        var follower = Fresh();
+        Check("quiet lowers refresh, input wakes it", FrameClock.Rate(follower, true, false) == 15 && FrameClock.Rate(follower, false, false) == 60);
+        follower.anim.play(Act.sleep); follower.anim.seek(4);
+        Check("sleep and fade rates", FrameClock.Rate(follower, true, false) == 5 && FrameClock.Rate(follower, true, true) == 60);
+
+        var cache = new FrameCache();
+        var style = Style.Builtins[0];
+        RigFrame Frame(float x) { var p = Pose.Rest; p.head.x += x; return Rig.Build(p, style, 0, EyeMode.open, -1, 0); }
+        bool Hit(float x) => cache.Reuse(null, Frame(x), style, 1, 0, 0);
+        Check("reuse identical projected pose", !Hit(0) && Hit(0));
+        Check("redraw significant movement", !Hit(3));
+        var blink = Frame(3); blink.u.p1.w = 0;
+        Check("blink invalidates cached face", !cache.Reuse(null, blink, style, 1, 0, 0));
+        Check("eyes open again", !Hit(3));
+        Check("invalidate for subpixel origin", !cache.Reuse(null, Frame(3), style, 1, .5f, 0));
+        Check("invalidate for changed scale", !cache.Reuse(null, Frame(3), style, 2, .5f, 0));
+        Check("invalidate for changed style", !cache.Reuse(null, Frame(3), Style.Builtins[1], 2, .5f, 0));
+        bool Offset(float x)
+        {
+            var frame = Frame(0);
+            frame.u.headC.x += x;
+            return cache.Reuse(null, frame, style, 1, 0, 0);
+        }
+        Check("small movements accumulate against last displayed image", !Offset(0) && Offset(.12f) && !Offset(.24f));
+        cache.Clear();
+        Check("invalidate after effects", !Offset(.24f));
+
+        // Sample the same sit cycle every run, independent of random blink timers.
+        var sitting = new Animator(); sitting.play(Act.sit);
+        int reused = 0;
+        for (int tick = 0; tick < 150; tick++)
+        {
+            sitting.seek(tick / 15f);
+            var f = Rig.Build(sitting.pose, style, sitting.heading, sitting.eyes, -1, sitting.time);
+            if (cache.Reuse(null, f, style, .72f, 0, 0)) reused++;
+        }
+        Check("seated animation redraws and reuses frames", reused > 0 && reused < 150, reused + " of 150");
+    }
+
     public static bool Logic(string path)
     {
+        FrameTests();
         var f = Fresh(); Check("settles to idle", f.anim.act == Act.idle, f.anim.act);
         var paw = Rig.ProjectGround(M.cos(f.anim.heading) * 33, M.sin(f.anim.heading) * 33);
         Check("paws rest on the pointer", M.hypot(f.pos.x + paw.x * 0.72 - 500, f.pos.y + paw.y * 0.72 - 501) < 2);
@@ -71,7 +119,18 @@ static class SelfTest
         var js = new System.Web.Script.Serialization.JavaScriptSerializer(); int lost = 0;
         for (int i = 0; i < 200; i++) { var r = Style.Surprise(); if (Style.FromJson(js.Deserialize<Dictionary<string, object>>(js.Serialize(r.ToJson()))).Key != r.Key) lost++; } Check("styles survive saving", lost == 0, lost);
         var mac = Style.FromJson(js.Deserialize<Dictionary<string, object>>("{\"id\":\"X\",\"name\":\"From a Mac\",\"animal\":\"fox\",\"pattern\":2,\"accessory\":\"bow\",\"fluff\":2.4000000953674316,\"nose\":true,\"emoji\":\"\U0001F438\"}")); Check("opens a style made on a Mac", mac.animal == Animal.fox && mac.pattern == Pattern.tuxedo && mac.accessory == Accessory.bow && mac.nose);
-        var a1 = new Model(); a1.set.sounds = false; a1.set.soundVolume = 0.3; a1.Select("marmalade"); a1.Edit(x => x.fur = "3366FF"); a1.Edit(x => x.name = "Blue"); Check("editing a built-in makes one copy", a1.custom.Count == 1 && a1.Current.name == "Blue" && Style.Builtins[1].fur == "F08C2E");
+        Check("new settings start muted", !new Settings().sounds);
+        var a1 = new Model(); a1.SetSounds(false);
+        int changes = 0; a1.Changed += () => changes++;
+        a1.SetSounds(true); a1.Save();
+        Check("sound can be restored and remembered", new Model().set.sounds && changes == 1);
+        var oldSound = a1.SoundToken;
+        a1.SetSounds(false); a1.SetSounds(false);
+        Check("muting notifies open controls once", !a1.set.sounds && changes == 2);
+        a1.SetSounds(true);
+        Check("unmuting keeps old audio cancelled", oldSound.IsCancellationRequested && !a1.SoundToken.IsCancellationRequested);
+        a1.SetSounds(false);
+        a1.set.soundVolume = 0.3; a1.Select("marmalade"); a1.Edit(x => x.fur = "3366FF"); a1.Edit(x => x.name = "Blue"); Check("editing a built-in makes one copy", a1.custom.Count == 1 && a1.Current.name == "Blue" && Style.Builtins[1].fur == "F08C2E");
         a1.Save(); var b1 = new Model(); Check("settings and styles survive a restart", b1.custom.Count == 1 && b1.Current.Key == a1.Current.Key && !b1.set.sounds && b1.set.soundVolume == 0.3); b1.Remove(b1.Current); Check("delete falls back to Midnight", b1.custom.Count == 0 && b1.Current.id == "midnight"); b1.Save();
         var en = Lang.English.texts; var ids = Lang.All.Where(l => l.file == null).Select(l => l.id).ToArray(); Check("ships five languages", new[] { "en", "zh-Hans", "fr", "ja", "es" }.All(ids.Contains), string.Join(" ", ids));
         foreach (var l in Lang.All.Where(l => l.file == null && l.id != "en")) { var gone = en.Keys.Where(k => Language.Base(k) == k && !l.texts.ContainsKey(k)).ToArray(); Check(l.code + " is complete", gone.Length == 0, string.Join(" ", gone)); }

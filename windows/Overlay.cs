@@ -11,12 +11,13 @@ class Layer : NativeWindow, IDisposable
     Surface s;
     public Layer(bool clickable) => CreateHandle(new CreateParams { Caption = "Cat Cursor layer", Style = unchecked((int)0x80000000), ExStyle = 0x80000 | 0x8 | 0x80 | 0x08000000 | (clickable ? 0 : 0x20) });
     public Surface Canvas(int w, int h) { if (s == null || s.w != w || s.h != h) { s?.Dispose(); s = new Surface(w, h); } return s; }
-    public void Present(int x, int y, double alpha)
+    public bool Present(int x, int y, double alpha)
     {
         var at = new Native.POINT { x = x, y = y }; var zero = new Native.POINT(); var size = new Native.SIZE { w = s.w, h = s.h };
         var b = new Native.BLEND { alpha = (byte)Math.Round(255 * Math.Max(0, Math.Min(1, alpha))), format = 1 };
-        Native.UpdateLayeredWindow(Handle, IntPtr.Zero, ref at, ref size, s.dc, ref zero, 0, ref b, 2);
+        return Native.UpdateLayeredWindow(Handle, IntPtr.Zero, ref at, ref size, s.dc, ref zero, 0, ref b, 2);
     }
+    public bool Move(int x, int y) => Native.SetWindowPos(Handle, IntPtr.Zero, x, y, 0, 0, 0x15); // NOSIZE | NOZORDER | NOACTIVATE
     public void Show(bool on) => Native.ShowWindow(Handle, on ? 8 : 0);
     public void Raise() => Native.SetWindowPos(Handle, (IntPtr)(-1), 0, 0, 0, 0, 0x413);        // other always-on-top windows may have covered us
     public void Dispose() { DestroyHandle(); s?.Dispose(); s = null; }
@@ -59,6 +60,8 @@ sealed class Overlay
     /// Self-test only: replaces the real mouse, and sees every finished frame.
     public Func<double, MouseSample?> script; public Func<Hearing> hearing = Reach.Now; public Action<double, Surface, Follower> watch; public Action done;
     public Exception failed;
+    volatile FrameStats stats;
+    public string Stats => stats?.summary;
 
     public Overlay(Model m) { model = m; }
     public void Start()
@@ -74,7 +77,18 @@ sealed class Overlay
 
     void Loop()
     {
-        Native.timeBeginPeriod(1);
+        bool timer = Native.timeBeginPeriod(1) == 0;
+        try { RunFrames(); }
+        finally { if (timer) Native.timeEndPeriod(1); }
+    }
+
+    void RunFrames()
+    {
+        stats = new FrameStats();
+        var pacer = new FrameClock();
+        var cache = new FrameCache();
+        int oldX = 0, oldY = 0;
+        double oldAlpha = 0;
         using (var win = new Layer(false)) using (var ears = new Ears())
         {
             yarn = new Yarn(); follower = new Follower();
@@ -126,22 +140,37 @@ sealed class Overlay
                 if (raise > 2) raise = 0;
 
                 fade += ((typing || away ? 0 : 1) - fade) * (1 - Math.Exp(-10 * dt));
-                double z = S * k * follower.shrink, x0 = follower.pos.x * S - Rig.OriginX * z, y0 = -follower.pos.y * S + Rig.OriginY * z;
-                int left = (int)Math.Floor(x0), bottom = (int)Math.Ceiling(y0), w = (int)Math.Ceiling(Rig.CanvasW * z) + 1, h = (int)Math.Ceiling(Rig.CanvasH * z) + 1;
-                if (fade > 0.01 || script != null)
+                bool quiet = follower.idle > 1.5 && M.hypot(follower.pos.x - was.x, follower.pos.y - was.y) < 0.05 && !yarn.Moving;
+                bool hidden = fade <= 0.01 && script == null;
+                int fps = hidden ? 0 : FrameClock.Rate(follower, quiet, fade < 0.99 || typing || away);
+                if (script != null || pacer.Due(now, fps))
                 {
-                    var c = win.Canvas(w, h); Still.Live(c, follower.anim, model.Current, (float)z, (float)((left - x0) / z), (float)((y0 - bottom) / z));
-                    win.Present(left, bottom - h, fade * model.set.opacity); watch?.Invoke(scripted, c, follower);
+                    long started = System.Diagnostics.Stopwatch.GetTimestamp();
+                    double z = S * k * follower.shrink, x0 = follower.pos.x * S - Rig.OriginX * z, y0 = -follower.pos.y * S + Rig.OriginY * z;
+                    int left = (int)Math.Floor(x0), bottom = (int)Math.Ceiling(y0), w = (int)Math.Ceiling(Rig.CanvasW * z) + 1, h = (int)Math.Ceiling(Rig.CanvasH * z) + 1;
+                    var c = win.Canvas(w, h);
+                    bool drawn = Still.Live(c, follower.anim, model.Current, (float)z, (float)((left - x0) / z), (float)((y0 - bottom) / z), cache: script == null ? cache : null);
+                    double alpha = fade * model.set.opacity;
+                    int top = bottom - h;
+                    bool moved = left != oldX || top != oldY;
+                    bool upload = drawn || alpha != oldAlpha || (moved && !win.Move(left, top));
+                    if (!upload || win.Present(left, top, alpha))
+                    {
+                        oldX = left; oldY = top; oldAlpha = alpha;
+                    }
+                    else cache.Clear(); // The window still holds the previous image. Retry on the next frame.
+                    if (drawn) stats.Record(started);
+                    watch?.Invoke(scripted, c, follower);
                 }
-                else win.Present(left, bottom - h, 0);
+                else if (hidden && oldAlpha != 0)
+                {
+                    if (win.Present(oldX, oldY, 0)) oldAlpha = 0;
+                    cache.Clear();
+                }
                 yarn.Step(dt, at, m.left, S); HasYarn = yarn.Present;
-
-                // Napping costs next to nothing: drop the frame rate when little is happening.
-                bool quiet = follower.idle > 1.5 && M.hypot(follower.pos.x - was.x, follower.pos.y - was.y) < 0.05 && !yarn.Moving && follower.anim.act != Act.play;
+                stats.Update(now);
                 if (script != null) Thread.Sleep(8);
-                else if (follower.anim.act == Act.sleep && follower.idle > 45 || fade < 0.01) Thread.Sleep(55);
-                else if (quiet) Thread.Sleep(26);
-                else if (Native.DwmFlush() != 0) Thread.Sleep(15);
+                else pacer.Wait(now, clock.Elapsed.TotalSeconds, away);
             }
             yarn.Remove();
         }
