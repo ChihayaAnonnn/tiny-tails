@@ -363,6 +363,22 @@ static class SelfTest
             foreach (var id in new[] { "midnight", "bunny" }) using (var i = Still.Image(Style.Builtins.First(x => x.id == id), Act.meow, 0.5f)) i.Save(Path.Combine(dir, l.id + "-says-" + id + ".png"), ImageFormat.Png);
         }
         Check("switches languages while open", bad == null && model.custom.Count == 0, bad); step = "language menu"; var menu = s.Languages(); Check("the picker lists every language", Studio.Count(menu, "language") == Lang.All.Count + 1, Studio.Count(menu, "language")); s.OpenLanguages(true); Wait(0.3); Check("the picker opens", s.LanguagesOpen); if (!offscreen) Shot(Path.Combine(dir, "picker-screen.png")); s.OpenLanguages(false); Wait(0.3); Check("the picker closes", !s.LanguagesOpen && bad == null, bad); model.Speak("en");
+        step = "hero preview";
+        model.Speak("zh-Hans"); model.Select("frostbun"); s.OpenTab(3); s.TestMove(Act.run); Wait(.65);
+        Check("Frostbun preview emits ice", s.PreviewLit);
+        s.Snap(Path.Combine(dir, "studio-frostbun.png"));
+        void PickPower(Power power) => s.TestTile(Lang.L("edit.power") + ": " + Lang.L("power." + power));
+        PickPower(Power.fire);
+        s.TestTile(Lang.L("edit.powerColour") + " #D8382E");
+        Wait(.4);
+        Check("custom power and colour make one copy", model.custom.Count == 1 && model.Current.hero == Power.fire &&
+            model.Current.accent == "D8382E" && Style.Builtins.First(x => x.id == "frostbun").hero == Power.ice && s.PreviewLit);
+        model.Save();
+        var restored = new Model();
+        Check("custom hero survives restart", restored.Current.Key == model.Current.Key);
+        PickPower(Power.none); Wait(.2);
+        Check("disabling powers clears the preview", !s.PreviewLit);
+        model.Remove(model.Current); s.TestMove(Act.idle); model.Speak("en");
         step = "own styles"; model.Select("fox"); model.Edit(x => x.fur = "3366FF"); model.Add(Style.Surprise()); Wait(0.6); s.Snap(Path.Combine(dir, "studio-own.png"));
         foreach (bool red in new[] { true, false }) { Model.Red = red; Still.AppIcon(Style.Builtins[1], 256).Save(Path.Combine(dir, red ? "icon-yarn.png" : "icon-parts.png")); }
         step = "every setting"; int pressed = 0; foreach (var look in new[] { "parts", "yarn" }) { s.Dress(look); for (int i = 0; i < 6; i++) { pressed += s.ClickForm(i); Wait(0.05); } } Check("every setting moves", pressed > 100 && bad == null, pressed + " " + bad); Check("the design is remembered", model.set.look == "yarn"); s.Snap(Path.Combine(dir, "studio-after.png")); Check("own styles appear", model.custom.Count == 2 && bad == null, bad);
