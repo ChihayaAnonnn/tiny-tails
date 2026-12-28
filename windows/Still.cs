@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Linq;
 
 /// Draws one live character, or a still picture of one: gallery, icons, test sheets.
 static class Still
@@ -102,6 +103,40 @@ static class Still
             for (int i = 0; i < sizes.Length; i++) { o.Write((byte)sizes[i]); o.Write((byte)sizes[i]); o.Write((short)0); o.Write((short)1); o.Write((short)32); o.Write(parts[i].Length); o.Write(at); at += parts[i].Length; }
             foreach (var p in parts) o.Write(p);
         }
+    }
+
+    // Matching the Mac --heroes sheet: running on light and dark, with a tap in the middle.
+    public static void Heroes(string path)
+    {
+        var heroes = Style.Builtins.Where(s => s.hero != Power.none).ToArray();
+        const float k = .9f, dt = 1f / 60;
+        using var sheet = new Bitmap(1560, 260 * heroes.Length, PixelFormat.Format32bppPArgb);
+        using var g = Graphics.FromImage(sheet);
+        using var dark = new SolidBrush(Style.Rgb("23252B"));
+        g.Clear(Style.Rgb("F4F4F2")); g.FillRectangle(dark, 1040, 0, 520, sheet.Height);
+        using var fx = new Surface(520, 260);
+        using var pet = new Surface(216, 198);
+        for (int row = 0; row < heroes.Length; row++)
+        for (int col = 0; col < 3; col++)
+        {
+            var s = heroes[row];
+            var f = new Follower { size = k };
+            f.anim.bunny = s.animal == Animal.bunny;
+            f.jump(new P2(col == 1 ? 230 : 60, 90));
+            var powers = new Powers();
+            for (int i = 0; i < (col == 1 ? 70 : 34); i++)
+            {
+                var at = col == 1 ? new P2(260, 90) : new P2(60 + i * 12.5, 95 + 45 * Math.Sin(i * .12));
+                f.step(dt, new MouseSample { p = at, leftClicks = i == 60 ? 1 : 0 });
+                powers.Step(dt, s, new((float)f.pos.x, (float)f.pos.y), k, f.anim, f.cue);
+            }
+            Renderer.Shared.DrawPowers(powers.Sparks(s, k), fx, new V4(0, 0, fx.w, fx.h));
+            Live(pet, f.anim, s, k);
+            g.DrawImageUnscaled(fx.bmp, col * fx.w, row * fx.h);
+            g.DrawImageUnscaled(pet.bmp, col * fx.w + (int)(f.pos.x - Rig.OriginX * k),
+                                (row + 1) * fx.h - (int)(f.pos.y - Rig.OriginY * k) - pet.h);
+        }
+        sheet.Save(path, ImageFormat.Png);
     }
 
     /// The same contact sheet as the Mac app's --sheet, so the two can be compared side by side.

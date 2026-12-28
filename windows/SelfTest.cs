@@ -106,6 +106,39 @@ static class SelfTest
         }
     }
 
+    static void PowerTests()
+    {
+        const float dt = 1f / 60;
+        var powers = new Powers();
+        var a = new Animator();
+        foreach (var s in Style.Builtins)
+        {
+            bool hero = s.hero != Power.none;
+            powers.Clear(); a.play(Act.run);
+            for (int i = 0; i < 34; i++)
+                powers.Step(dt, s, new(i * 12, 30), 1, a, null);
+            int trail = powers.Sparks(s, 1).Count;
+            powers.Clear(); a.play(Act.leftPaw);
+            powers.Step(dt, s, new(100, 80), 1, a, Act.leftPaw);
+            int tap = powers.Sparks(s, 1).Count;
+            Check(s.name + " trail and tap", hero ? trail > 15 && tap > 3 : trail == 0 && tap == 0, $"{trail} / {tap}");
+            if (!hero) continue;
+            powers.Clear();
+            powers.Step(dt, s, default, 1, a, Act.bothPaws);
+            Check(s.name + " stronger double tap", powers.Sparks(s, 1).Count > tap);
+            for (int i = 0; i < 120; i++) powers.Step(dt, s, default, 1, a, null, quiet: true);
+            Check(s.name + " particles expire", powers.Empty);
+            powers.Step(dt, s, default, 1, a, Act.meow);
+            Check(s.name + " voice burst", !powers.Empty);
+            powers.Step(dt, Style.Builtins[0], default, 1, a, null);
+            Check(s.name + " no trail after switching", powers.Empty);
+        }
+        var ice = Style.Builtins.First(s => s.hero == Power.ice).Copy();
+        ice.animal = Animal.picture;
+        powers.Step(dt, ice, default, 1, a, Act.leftPaw);
+        Check("stickers do not emit particles", powers.Empty);
+    }
+
     static void ProfileTests()
     {
         var root = Directory.CreateTempSubdirectory("TinyTails-test-");
@@ -128,6 +161,7 @@ static class SelfTest
     public static bool Logic(string path)
     {
         ProfileTests();
+        PowerTests();
         var heroes = Style.Builtins.Where(s => s.hero != Power.none).ToArray();
         Check("six heroes and twelve original styles", heroes.Length == 6 && Style.Builtins.Length == 18 && heroes.Select(s => s.hero).Distinct().Count() == 6);
         Check("hero styles round trip", heroes.All(s => Style.FromJson(JsonSerializer.SerializeToElement(s.ToJson())).Key == s.Key));

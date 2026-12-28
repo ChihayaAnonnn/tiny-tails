@@ -19,6 +19,7 @@
     <Company>TinyTails</Company>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="powers.hlsl" LogicalName="powers.hlsl" />
     <EmbeddedResource Include="cat.hlsl" LogicalName="cat.hlsl" />
     <EmbeddedResource Include="..\Languages\*.json" LogicalName="lang.%(Filename)%(Extension)" WithCulture="false" />
     <EmbeddedResource Include="..\Sounds\*.wav" LogicalName="%(Filename)%(Extension)" />
