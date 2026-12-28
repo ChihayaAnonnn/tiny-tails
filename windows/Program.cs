@@ -12,7 +12,7 @@ using System.Windows.Threading;
 static class Program
 {
     public static readonly string Exe = Environment.ProcessPath ?? throw new InvalidOperationException("Missing executable path");
-    const string Id = @"Local\CatCursor.App";
+    const string Id = @"Local\TinyTails.App";
     static Tray tray;
 
     [DllImport("kernel32.dll")] static extern bool AttachConsole(int pid);
@@ -30,13 +30,13 @@ static class Program
             if (After("--icon") is string icon) { Still.Ico(Style.Builtins[0], icon); return 0; }
             if (After("--logictest") is string log) return SelfTest.Logic(log) ? 0 : 1;
             if (After("--screentest") is string shots) return SelfTest.Screen(shots) ? 0 : 1;
-            if (After("--studiotest") is string win) return SelfTest.StudioTest(win) ? 0 : 1;
+            if (After("--studiotest") is string win) return SelfTest.StudioTest(win, args.Contains("--offscreen")) ? 0 : 1;
             return Run(args);
         }
         catch (Exception e)
         {
             SystemPointer.Restore();
-            if (testing) { File.AppendAllText(Path.Combine(Path.GetTempPath(), "catcursor-error.txt"), e + "\n"); return 3; }
+            if (testing) { File.AppendAllText(Path.Combine(Path.GetTempPath(), "tinytails-error.txt"), e + "\n"); return 3; }
             Oops(e); return 2;
         }
     }
@@ -75,8 +75,8 @@ static class Program
     public static void Oops(Exception e)
     {
         try { File.AppendAllText(Path.Combine(Store.Folder, "errors.txt"), DateTime.Now + " " + e + "\n\n"); } catch (IOException) { }
-        if (Interlocked.Exchange(ref told, 1) == 0 && Environment.GetEnvironmentVariable("CATCURSOR_DIR") == null)
-            MessageBox.Show(Lang.L("error.stopped", "reason", e.Message) + "\n\n" + Lang.L("error.details", "file", Path.Combine(Store.Folder, "errors.txt")), "Cat Cursor", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        if (Interlocked.Exchange(ref told, 1) == 0 && Store.OverrideFolder == null)
+            MessageBox.Show(Lang.L("error.stopped", "reason", e.Message) + "\n\n" + Lang.L("error.details", "file", Path.Combine(Store.Folder, "errors.txt")), "TinyTails", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 }
 
@@ -89,7 +89,7 @@ sealed class Tray : NativeWindow, IDisposable
     {
         model = m; overlay = o; app = a; CreateHandle(new CreateParams());
         Native.RegisterHotKey(Handle, 1, 0x4000 | 1 | 2 | 4, 'C');       // Ctrl + Alt + Shift + C
-        icon = new NotifyIcon { Text = "Cat Cursor", ContextMenuStrip = new ContextMenuStrip { ImageScalingSize = new Size(28, 28) } };
+        icon = new NotifyIcon { Text = "TinyTails", ContextMenuStrip = new ContextMenuStrip { ImageScalingSize = new Size(28, 28) } };
         icon.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) OpenStudio(); };
         icon.ContextMenuStrip.Opening += (s, e) => { Fill(icon.ContextMenuStrip.Items); e.Cancel = false; };
         Fill(icon.ContextMenuStrip.Items); Draw(); icon.Visible = true; model.Changed += Draw;

@@ -8,9 +8,38 @@ using Microsoft.Win32;
 
 static class Store
 {
-    /// Tests set CATCURSOR_DIR and get their own settings, so they never touch the real ones.
-    public static readonly string Folder = Environment.GetEnvironmentVariable("CATCURSOR_DIR") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Cat Cursor");
+    public static readonly string OverrideFolder = Environment.GetEnvironmentVariable("TINYTAILS_DIR") ?? Environment.GetEnvironmentVariable("CATCURSOR_DIR");
+    public static readonly string Folder = OverrideFolder ?? DefaultFolder(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData));
     static Store() { Directory.CreateDirectory(Folder); }
+
+    // Import the original app's data only on first launch. Never overwrite a TinyTails profile.
+    internal static string DefaultFolder(string root)
+    {
+        string folder = Path.Combine(root, "TinyTails"), old = Path.Combine(root, "Cat Cursor");
+        if (Directory.Exists(folder) || !Directory.Exists(old)) return folder;
+        string staging = Path.Combine(root, "TinyTails-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(staging);
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(old))
+            {
+                string name = Path.GetFileName(file);
+                if (name is "settings.json" or "styles.json" || Guid.TryParse(Path.GetFileNameWithoutExtension(name), out _))
+                    File.Copy(file, Path.Combine(staging, name));
+            }
+            string languages = Path.Combine(old, "Languages");
+            if (Directory.Exists(languages))
+            {
+                string target = Directory.CreateDirectory(Path.Combine(staging, "Languages")).FullName;
+                foreach (var file in Directory.EnumerateFiles(languages, "*.json"))
+                    File.Copy(file, Path.Combine(target, Path.GetFileName(file)));
+            }
+            Directory.Move(staging, folder);
+        }
+        catch (IOException) when (Directory.Exists(folder)) { } // Another instance finished first.
+        finally { if (Directory.Exists(staging)) Directory.Delete(staging, true); }
+        return folder;
+    }
     // Settings use public fields, including in existing .NET Framework installations.
     internal static readonly JsonSerializerOptions Json = new() { IncludeFields = true, PropertyNameCaseInsensitive = true };
 
@@ -108,7 +137,7 @@ sealed class Model
     const string Run = @"Software\Microsoft\Windows\CurrentVersion\Run";
     public bool AtLogin
     {
-        get { using (var k = Registry.CurrentUser.OpenSubKey(Run)) return k?.GetValue("Cat Cursor") is string s && s.IndexOf(Program.Exe, StringComparison.OrdinalIgnoreCase) >= 0; }
-        set { using (var k = Registry.CurrentUser.CreateSubKey(Run)) if (value) k.SetValue("Cat Cursor", "\"" + Program.Exe + "\" --background"); else k.DeleteValue("Cat Cursor", false); }
+        get { using (var k = Registry.CurrentUser.OpenSubKey(Run)) return k?.GetValue("TinyTails") is string s && s.IndexOf(Program.Exe, StringComparison.OrdinalIgnoreCase) >= 0; }
+        set { using (var k = Registry.CurrentUser.CreateSubKey(Run)) if (value) k.SetValue("TinyTails", "\"" + Program.Exe + "\" --background"); else k.DeleteValue("TinyTails", false); }
     }
 }

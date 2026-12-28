@@ -100,11 +100,13 @@ Install the .NET 10 SDK on Windows. From the repository root, run `dotnet build 
 To create a single Windows x64 executable with the app icon, run these PowerShell commands from the repository root after building.
 
 ```powershell
-Start-Process 'windows/bin/Release/net10.0-windows/Cat Cursor.exe' -ArgumentList '--icon', 'windows/cat.ico' -Wait
+Start-Process 'windows/bin/Release/net10.0-windows/TinyTails.exe' -ArgumentList '--icon', 'windows/cat.ico' -Wait
 dotnet publish windows -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o windows/out
 ```
 
-The executable in `windows/out/` needs the .NET 10 Desktop Runtime. For a larger standalone file, replace `--self-contained false` with `--self-contained true -p:IncludeNativeLibrariesForSelfExtract=true`.
+On first launch, TinyTails copies settings, custom styles, pictures and added languages from `%APPDATA%\Cat Cursor` to `%APPDATA%\TinyTails` if the new folder does not exist. The originals are preserved.
+
+`windows/out/TinyTails.exe` needs the .NET 10 Desktop Runtime. For a larger standalone file, replace `--self-contained false` with `--self-contained true -p:IncludeNativeLibrariesForSelfExtract=true`.
 
 On a Mac, your own styles are saved in `~/Library/Application Support/Cat Cursor/styles.json`. `CATCURSOR_DIR=$(mktemp -d) "build/Cat Cursor.app/Contents/MacOS/CatCursor" --logictest` runs the checks without moving your pointer. `promo/` draws the video and pictures, and `promo/sound.py` makes every sound and the music.
 

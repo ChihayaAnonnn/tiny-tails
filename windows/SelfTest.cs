@@ -106,8 +106,28 @@ static class SelfTest
         }
     }
 
+    static void ProfileTests()
+    {
+        var root = Directory.CreateTempSubdirectory("TinyTails-test-");
+        try
+        {
+            string old = Path.Combine(root.FullName, "Cat Cursor");
+            Directory.CreateDirectory(Path.Combine(old, "Languages"));
+            string[] files = { "settings.json", "styles.json", Guid.NewGuid() + ".png", Path.Combine("Languages", "example.json") };
+            foreach (var file in files) File.WriteAllText(Path.Combine(old, file), file);
+            string folder = Store.DefaultFolder(root.FullName);
+            Check("imports the Cat Cursor profile into TinyTails", folder == Path.Combine(root.FullName, "TinyTails") &&
+                files.All(file => File.ReadAllText(Path.Combine(folder, file)) == file));
+            File.WriteAllText(Path.Combine(folder, "settings.json"), "updated");
+            Check("keeps both profiles independent", File.ReadAllText(Path.Combine(Store.DefaultFolder(root.FullName), "settings.json")) == "updated" &&
+                File.ReadAllText(Path.Combine(old, "settings.json")) == "settings.json");
+        }
+        finally { root.Delete(true); }
+    }
+
     public static bool Logic(string path)
     {
+        ProfileTests();
         FrameTests();
         RabbitTests();
         var f = Fresh(); Check("settles to idle", f.anim.act == Act.idle, f.anim.act);
@@ -181,6 +201,11 @@ static class SelfTest
         var en = Lang.English.texts; var ids = Lang.All.Where(l => l.file == null).Select(l => l.id).ToArray(); Check("ships five languages", new[] { "en", "zh-Hans", "fr", "ja", "es" }.All(ids.Contains), string.Join(" ", ids));
         foreach (var l in Lang.All.Where(l => l.file == null && l.id != "en")) { var gone = en.Keys.Where(k => Language.Base(k) == k && !l.texts.ContainsKey(k)).ToArray(); Check(l.code + " is complete", gone.Length == 0, string.Join(" ", gone)); }
         var need = Enum.GetNames(typeof(Act)).Select(x => "move." + x).Concat(Enum.GetNames(typeof(Plaything)).Select(x => "toy." + x)).Concat(Enum.GetNames(typeof(Animal)).Select(x => "animal." + x)).Concat(Enum.GetNames(typeof(Pattern)).Select(x => "pattern." + x)).Concat(Enum.GetNames(typeof(Accessory)).Select(x => "wear." + x)).Concat(Style.Builtins.Select(x => "style." + x.id)).Where(k => !en.ContainsKey(k)).ToArray(); Check("every move and style has a text", need.Length == 0, string.Join(" ", need));
+        foreach (var id in ids)
+        {
+            Lang.Use(id);
+            Check(id + " shows the Windows app name", new[] { "menu.quit", "menu.hide", "error.stopped" }.All(key => Lang.L(key).Contains("TinyTails")));
+        }
         Lang.Use("en"); Check("English stays as it was", Style.Builtins.All(x => x.Title == x.name && x.Says == x.word) && Lang.L("menu.off") == "Turn off" && Lang.L("cursor.login") == "Open when I sign in");
         string Finds(params string[] w) => Lang.Match(w)?.id;
         Check("follows the computer", Finds("fr-CA") == "fr" && Finds("zh-CN") == "zh-Hans" && Finds("es-MX") == "es" && Finds("ja") == "ja" && Finds("xx", "ja-JP") == "ja" && Finds("en-GB", "fr") == "en" && Finds("") == null); Check("Traditional Chinese readers don't get Simplified", Finds("zh-Hant-TW") == null && Finds("zh-HK") == null);
@@ -261,13 +286,21 @@ static class SelfTest
         }) { IsBackground = true }.Start();
     }
 
-    public static bool StudioTest(string dir)
+    public static bool StudioTest(string dir, bool offscreen)
     {
         Directory.CreateDirectory(dir); Watch(Path.Combine(dir, "studio.txt"), 240);
         var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown }; var model = new Model(); model.set.sounds = false; model.Select("tuxedo");
-        var s = new Studio(model); s.Show(); Exception bad = null; app.DispatcherUnhandledException += (o, e) => { bad = e.Exception; e.Handled = true; };
+        var s = new Studio(model);
+        Check("window title is TinyTails", s.Title == "TinyTails");
+        if (offscreen)
+        {
+            s.WindowStartupLocation = System.Windows.WindowStartupLocation.Manual;
+            s.ShowActivated = s.ShowInTaskbar = false;
+            s.Left = s.Top = -20000;
+        }
+        s.Show(); Exception bad = null; app.DispatcherUnhandledException += (o, e) => { bad = e.Exception; e.Handled = true; };
         void Wait(double secs) { var f = new DispatcherFrame(); var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(secs) }; t.Tick += (o, e) => { t.Stop(); f.Continue = false; }; t.Start(); Dispatcher.PushFrame(f); }
-        Wait(1.5); s.Snap(Path.Combine(dir, "studio-style.png")); Shot(Path.Combine(dir, "studio-screen.png")); int steps = 0;
+        Wait(1.5); s.Snap(Path.Combine(dir, "studio-style.png")); if (!offscreen) Shot(Path.Combine(dir, "studio-screen.png")); int steps = 0;
         foreach (var now in s.ClickEverything()) { step = now; Wait(0.06); steps++; if (now == "cursor tab") { Wait(0.4); s.Snap(Path.Combine(dir, "studio-cursor.png")); } if (now == "style Emoji") { Wait(0.4); s.Snap(Path.Combine(dir, "studio-emoji.png")); } if (bad != null) { Check(now, false, bad); break; } }
         Check("every button works", bad == null, steps + " presses");
         foreach (var l in Lang.All)
@@ -281,7 +314,7 @@ static class SelfTest
             s.Dress("yarn"); model.Select("frog"); s.OpenTab(0); Wait(0.2); s.Snap(Path.Combine(dir, l.id + "-emoji.png"));
             foreach (var id in new[] { "midnight", "bunny" }) using (var i = Still.Image(Style.Builtins.First(x => x.id == id), Act.meow, 0.5f)) i.Save(Path.Combine(dir, l.id + "-says-" + id + ".png"), ImageFormat.Png);
         }
-        Check("switches languages while open", bad == null && model.custom.Count == 0, bad); step = "language menu"; var menu = s.Languages(); Check("the picker lists every language", Studio.Count(menu, "language") == Lang.All.Count + 1, Studio.Count(menu, "language")); s.OpenLanguages(true); Wait(0.3); Check("the picker opens", s.LanguagesOpen); Shot(Path.Combine(dir, "picker-screen.png")); s.OpenLanguages(false); Wait(0.3); Check("the picker closes", !s.LanguagesOpen && bad == null, bad); model.Speak("en");
+        Check("switches languages while open", bad == null && model.custom.Count == 0, bad); step = "language menu"; var menu = s.Languages(); Check("the picker lists every language", Studio.Count(menu, "language") == Lang.All.Count + 1, Studio.Count(menu, "language")); s.OpenLanguages(true); Wait(0.3); Check("the picker opens", s.LanguagesOpen); if (!offscreen) Shot(Path.Combine(dir, "picker-screen.png")); s.OpenLanguages(false); Wait(0.3); Check("the picker closes", !s.LanguagesOpen && bad == null, bad); model.Speak("en");
         step = "own styles"; model.Select("fox"); model.Edit(x => x.fur = "3366FF"); model.Add(Style.Surprise()); Wait(0.6); s.Snap(Path.Combine(dir, "studio-own.png"));
         foreach (bool red in new[] { true, false }) { Model.Red = red; Still.AppIcon(Style.Builtins[1], 256).Save(Path.Combine(dir, red ? "icon-yarn.png" : "icon-parts.png")); }
         step = "every setting"; int pressed = 0; foreach (var look in new[] { "parts", "yarn" }) { s.Dress(look); for (int i = 0; i < 6; i++) { pressed += s.ClickForm(i); Wait(0.05); } } Check("every setting moves", pressed > 100 && bad == null, pressed + " " + bad); Check("the design is remembered", model.set.look == "yarn"); s.Snap(Path.Combine(dir, "studio-after.png")); Check("own styles appear", model.custom.Count == 2 && bad == null, bad);

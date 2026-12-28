@@ -103,6 +103,8 @@ static class Lang
     {
         var n = now.texts; var e = English.texts;
         if (!(n.TryGetValue(key + ".windows", out var s) || n.TryGetValue(key, out s) || e.TryGetValue(key + ".windows", out s) || e.TryGetValue(key, out s))) return key;
+        // The same language files are used by the original Mac app and older translations.
+        if (key is "menu.quit" or "menu.hide" or "error.stopped") s = s.Replace("Cat Cursor", "TinyTails");
         return fill.Length == 0 ? s : Regex.Replace(s, @"\{([a-z]+)\}", m => { int i = Array.IndexOf(fill, m.Groups[1].Value); return i >= 0 && i % 2 == 0 ? fill[i + 1] : m.Value; });
     }
     /// Fonts that draw this language the way its readers expect. Chinese and Japanese share characters but not shapes.

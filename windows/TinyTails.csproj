@@ -2,8 +2,8 @@
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
     <OutputType>WinExe</OutputType>
-    <AssemblyName>Cat Cursor</AssemblyName>
-    <RootNamespace>CatCursor</RootNamespace>
+    <AssemblyName>TinyTails</AssemblyName>
+    <RootNamespace>TinyTails</RootNamespace>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>disable</ImplicitUsings>
@@ -14,9 +14,9 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon Condition="Exists('cat.ico')">cat.ico</ApplicationIcon>
     <Version>1.5.0</Version>
-    <Product>Cat Cursor</Product>
-    <AssemblyTitle>Cat Cursor</AssemblyTitle>
-    <Company>brocketdesign</Company>
+    <Product>TinyTails</Product>
+    <AssemblyTitle>TinyTails</AssemblyTitle>
+    <Company>TinyTails</Company>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="cat.hlsl" LogicalName="cat.hlsl" />

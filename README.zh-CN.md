@@ -100,11 +100,13 @@ TinyTails 基于 [brocketdesign 的 Cat Cursor](https://github.com/brocketdesign
 要生成带有应用图标的 Windows x64 单文件可执行程序，请在构建完成后，从仓库根目录运行以下 PowerShell 命令。
 
 ```powershell
-Start-Process 'windows/bin/Release/net10.0-windows/Cat Cursor.exe' -ArgumentList '--icon', 'windows/cat.ico' -Wait
+Start-Process 'windows/bin/Release/net10.0-windows/TinyTails.exe' -ArgumentList '--icon', 'windows/cat.ico' -Wait
 dotnet publish windows -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o windows/out
 ```
 
-`windows/out/` 中生成的可执行文件需要 .NET 10 桌面运行时。如果希望把运行时一起打包，可将 `--self-contained false` 替换为 `--self-contained true -p:IncludeNativeLibrariesForSelfExtract=true`。这样生成的文件会更大，但无需另行安装运行时。
+首次启动时，如果 `%APPDATA%\TinyTails` 尚不存在，TinyTails 会从 `%APPDATA%\Cat Cursor` 复制设置、自定义样式、图片和已添加的语言，原文件会保留。
+
+`windows/out/TinyTails.exe` 需要 .NET 10 桌面运行时。如果希望把运行时一起打包，可将 `--self-contained false` 替换为 `--self-contained true -p:IncludeNativeLibrariesForSelfExtract=true`。这样生成的文件会更大，但无需另行安装运行时。
 
 ### Mac 版的样式、测试与素材
 
