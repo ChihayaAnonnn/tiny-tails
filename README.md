@@ -1,10 +1,14 @@
-# Cat Cursor
+# TinyTails
 
 **English** · [简体中文](README.zh-CN.md)
 
-Your mouse pointer, replaced by a little cat that runs after your mouse. Or a fox. Or a bunny.
+Pick a desktop companion to follow your pointer. Try a cat, a fox, or a rabbit that hops faster as you move the mouse.
+
+TinyTails builds on [Cat Cursor by brocketdesign](https://github.com/brocketdesign/cat-cursor). The Windows version adds a dedicated rabbit rig, adaptive rendering and a .NET 10 build. [Build TinyTails for Windows](#build-on-windows) to try these changes.
 
 ![Characters running and talking](docs/demo.gif)
+
+## Original Cat Cursor downloads
 
 **[Download for Mac](https://github.com/brocketdesign/cat-cursor/releases/latest/download/Cat-Cursor.zip)** · macOS 14 or later, Apple Silicon and Intel
 
@@ -23,7 +27,7 @@ Your mouse pointer, replaced by a little cat that runs after your mouse. Or a fo
 1. Download the zip, right-click it and choose **Extract All**.
 2. Open **Cat Cursor.exe**. Windows shows a blue warning, because the app isn't signed (that needs a paid certificate). Click **More info > Run anyway**.
 
-The upstream download above is the original Windows build. For this fork’s framework-dependent builds, install the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) for Windows x64.
+For framework-dependent builds of TinyTails, install the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) for Windows x64.
 
 The cat's icon sits next to the clock, and Control-Alt-Shift-C turns it on or off. To remove the app, quit it from that icon and delete the file.
 
@@ -104,4 +108,6 @@ The executable in `windows/out/` needs the .NET 10 Desktop Runtime. For a larger
 
 On a Mac, your own styles are saved in `~/Library/Application Support/Cat Cursor/styles.json`. `CATCURSOR_DIR=$(mktemp -d) "build/Cat Cursor.app/Contents/MacOS/CatCursor" --logictest` runs the checks without moving your pointer. `promo/` draws the video and pictures, and `promo/sound.py` makes every sound and the music.
 
-Inspired by the "Cat cursor" concept by [bitan paul (@bitan_builds)](https://x.com/bitan_builds/status/2136065279038029899). All code and drawings here were made from scratch.
+## Credits
+
+[brocketdesign](https://github.com/brocketdesign/cat-cursor) created the original Cat Cursor code and artwork from scratch, inspired by the "Cat cursor" concept by [bitan paul (@bitan_builds)](https://x.com/bitan_builds/status/2136065279038029899).

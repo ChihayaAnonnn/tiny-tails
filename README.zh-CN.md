@@ -1,10 +1,14 @@
-# Cat Cursor
+# TinyTails（小尾巴）
 
 [English](README.md) · **简体中文**
 
-把鼠标指针变成一只跟着鼠标跑的小猫。喜欢狐狸或兔子？也可以选它们。
+挑一只桌面小伙伴陪着你的鼠标。可以是小猫、狐狸，也可以是一只跟着鼠标越跳越快的兔子。
+
+TinyTails 基于 [brocketdesign 的 Cat Cursor](https://github.com/brocketdesign/cat-cursor) 开发。Windows 版新增了兔子专属骨骼和跳跃动作，支持自适应渲染，并迁移到了 .NET 10。想体验这些改动，请按[Windows 构建说明](#在-windows-上构建)编译 TinyTails。
 
 ![小动物们边跑边说话](docs/demo.gif)
+
+## 下载原版 Cat Cursor
 
 **[下载 Mac 版](https://github.com/brocketdesign/cat-cursor/releases/latest/download/Cat-Cursor.zip)** · 需要 macOS 14 或更高版本，支持 Apple 芯片和 Intel 处理器
 
@@ -23,7 +27,7 @@
 1. 下载 ZIP 压缩包，右键点击它，选择 **全部解压缩**。
 2. 打开 **Cat Cursor.exe**。由于应用没有数字签名（签名需要付费证书），Windows 可能会弹出蓝色警告窗口。确认文件来源可信后，点击 **更多信息 → 仍要运行**。
 
-上面的 Windows 下载链接指向上游项目发布的原版压缩包。如果使用本仓库构建的框架依赖版本，请先安装 [Windows x64 版 .NET 10 桌面运行时](https://dotnet.microsoft.com/download/dotnet/10.0)。
+如果使用 TinyTails 的框架依赖版本，请先安装 [Windows x64 版 .NET 10 桌面运行时](https://dotnet.microsoft.com/download/dotnet/10.0)。
 
 小猫图标会出现在任务栏时钟旁边。按 **Ctrl + Alt + Shift + C** 可以开启或关闭小猫。要移除应用，先从图标菜单中退出，再删除应用文件。
 
@@ -108,4 +112,6 @@ dotnet publish windows -c Release -r win-x64 --self-contained false -p:PublishSi
 
 `promo/` 目录中的工具用于生成演示视频和图片，`promo/sound.py` 用于制作所有音效和音乐。
 
-本项目的灵感来自 [bitan paul (@bitan_builds)](https://x.com/bitan_builds/status/2136065279038029899) 提出的「Cat cursor」创意。所有代码和图画均从零创作。
+## 致谢
+
+感谢 [brocketdesign](https://github.com/brocketdesign/cat-cursor) 从零创作了原版 Cat Cursor 的代码和美术素材。原作的灵感来自 [bitan paul (@bitan_builds)](https://x.com/bitan_builds/status/2136065279038029899) 提出的「Cat cursor」创意。
