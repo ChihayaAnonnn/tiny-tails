@@ -30,7 +30,7 @@ sealed class RigFrame
 }
 
 /// Canvas: 240 x 220 units, ground point of the cat at (120, 58), y up.
-sealed class Rig
+sealed partial class Rig
 {
     public const float CanvasW = 240, CanvasH = 220, OriginX = 120, OriginY = 58;
     const float camS = 0.42f, camC = 0.9075f;       // camera looks down about 25 degrees
@@ -77,6 +77,7 @@ sealed class Rig
 
     RigFrame Run(Style s, EyeMode eyes, float spinner, float time, float shadow)
     {
+        bool bunny = s.animal == Animal.bunny;
         // Torso
         var axis = (pose.chest - pose.hip).Unit;
         var dorsal = (new V3(-axis.z, 0, axis.x) + new V3(0, 0, 0.001f)).Unit;
@@ -99,13 +100,7 @@ sealed class Rig
         float e = s.ears, back = pose.earBack;
         foreach (float side in new[] { 1f, -1f })
         {
-            if (s.animal == Animal.bunny)
-            {
-                float flop = 0.12f + back * 0.7f;
-                V3 mid = H(-3 - 18 * flop, side * 9, 12 + 22 * e), tip = H(-4 - 46 * flop, side * (11 + 6 * flop), 10 + 46 * e * (1 - flop * 0.5f));
-                Add(H(-1, side * 7, 11), 6, mid, 7.2f, Part.ear, 5, F, 0, 0.5f, side);
-                Add(mid, 7.2f, tip, 3.6f, Part.ear, 3, F, 0.5f, 1, side);
-            }
+            if (bunny) RabbitEar(side, e, time);
             else if (s.animal == Animal.bear) Add(H(-2, side * 12, 12), 7 * e, H(-3 - 4 * back, side * 14, 17), 7 * e, Part.ear, 2, F, side: side);
             else if (s.animal == Animal.dog)
             {
@@ -121,16 +116,21 @@ sealed class Rig
             }
         }
 
-        Leg(pose.chest + new V3(0, 6, -3), pose.fl, true); Leg(pose.chest + new V3(0, -6, -3), pose.fr, true);
-        Leg(pose.hip + new V3(-1, 7, -3), pose.hl, false); Leg(pose.hip + new V3(-1, -7, -3), pose.hr, false);
+        if (bunny) RabbitLegs();
+        else
+        {
+            Leg(pose.chest + new V3(0, 6, -3), pose.fl, true); Leg(pose.chest + new V3(0, -6, -3), pose.fr, true);
+            Leg(pose.hip + new V3(-1, 7, -3), pose.hl, false); Leg(pose.hip + new V3(-1, -7, -3), pose.hr, false);
+        }
 
         // Tail
         var tp = pose.hip + pose.tailBase; float el = pose.tailUp, sd = pose.tailSide;
         var tail = new List<V2> { Flat(pose.hip), Flat(tp) };
-        if (s.animal == Animal.bunny || s.animal == Animal.bear)
+        if (bunny || s.animal == Animal.bear)
         {
             var n = pose.hip + new V3(-hr * 0.95f, 0, 4);
-            Add(n, 7 * s.tail, n + new V3(-1, 0, 1), 7 * s.tail, s.animal == Animal.bunny ? Part.white : Part.tail, 1);
+            if (bunny) { n.z += 2; tail[1] = Flat(n); }
+            Add(n, 7 * s.tail, n + new V3(-1, 0, 1), 7 * s.tail, bunny ? Part.white : Part.tail, 1);
         }
         else
         {
@@ -181,13 +181,23 @@ sealed class Rig
         o.u.line = new V4(Line(fur.x), Line(fur.y), Line(fur.z), 1);
         o.u.p1 = new V4((int)s.pattern, 3.4f * s.outlineWidth, (int)eyes, pose.eyeOpen);
         o.u.p2 = new V4(pose.mouth, spinner, s.nose ? 1 : 0, s.eyeSize);
+        if (bunny)
+        {
+            float clearance = min(min(pose.fl.z, pose.fr.z), min(pose.hl.z, pose.hr.z)) - 5;
+            shadow *= 1 - .48f * clamp01(clearance / 18);
+        }
         o.u.p3 = new V4(0.17f * shadow, s.pupilSize, (int)s.animal, 0);
         o.u.view.z = o.prims.Count; o.u.view.w = time;
-        o.head = new V2(hc.x, hc.y); o.earTop = new V2(hc.x, max(Flat(H(-4, 13, 38)).y, Flat(H(-4, -13, 38)).y));
+        o.head = new V2(hc.x, hc.y); o.earTop = new V2(hc.x, bunny ? o.earTop.y : max(Flat(H(-4, 13, 38)).y, Flat(H(-4, -13, 38)).y));
         o.paw = Flat(V3.Mix(pose.fl, pose.fr, clamp01((pose.fr.x - pose.fl.x) / 12 + 0.5f)) + new V3(5, 0, -4));
         o.bones.Add(tail.ToArray());
         o.bones.Add(new[] { Flat(pose.hip), Flat(V3.Mix(pose.hip, pose.chest, 0.5f)), Flat(pose.chest), Flat(neckEnd), Flat(pose.head) });
-        o.bones.Add(new[] { Flat(pose.head), Flat(H(-2, 9, 14)), Flat(H(-4, 13, 36)) }); o.bones.Add(new[] { Flat(pose.head), Flat(H(-2, -9, 14)), Flat(H(-4, -13, 36)) });
+        if (bunny) { o.bones.Add(leftEar); o.bones.Add(rightEar); }
+        else
+        {
+            o.bones.Add(new[] { Flat(pose.head), Flat(H(-2, 9, 14)), Flat(H(-4, 13, 36)) });
+            o.bones.Add(new[] { Flat(pose.head), Flat(H(-2, -9, 14)), Flat(H(-4, -13, 36)) });
+        }
         return o;
     }
 }

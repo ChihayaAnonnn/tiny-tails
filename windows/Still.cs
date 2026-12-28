@@ -31,7 +31,7 @@ static class Still
     public static Bitmap Image(Style s, Act act = Act.idle, float t = 0, float heading = -2.3f, float scale = 2, RectangleF? crop = null, float shadow = 1, bool bones = false, Func<Pose, Pose> tweak = null)
     {
         var r = crop ?? Whole; int w = Math.Max(1, (int)(r.Width * scale)), h = Math.Max(1, (int)(r.Height * scale));
-        var a = new Animator { heading = heading }; if (act == Act.walk) a.gait = 1.6f; else if (act == Act.run) a.gait = 2.6f;
+        var a = new Animator { heading = heading, bunny = s.animal == Animal.bunny }; if (act == Act.walk) a.gait = 1.6f; else if (act == Act.run) a.gait = 2.6f;
         a.play(act); a.seek(t);
         using (var to = new Surface(w, h))
         {

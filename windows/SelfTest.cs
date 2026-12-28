@@ -66,9 +66,50 @@ static class SelfTest
         Check("seated animation redraws and reuses frames", reused > 0 && reused < 150, reused + " of 150");
     }
 
+    static void RabbitTests()
+    {
+        var bunny = Style.Builtins.First(x => x.animal == Animal.bunny);
+        Pose AtPhase(Act act, float phase)
+        {
+            var a = new Animator { bunny = true, gait = 1 };
+            a.play(act); a.seek(phase);
+            return a.pose;
+        }
+        var start = AtPhase(Act.run, .16f);
+        var peak = AtPhase(Act.run, .48f);
+        var land = AtPhase(Act.run, .79f);
+        Check("rabbit pushes off with both hind feet", start.hl.z == 5 && start.hr.z == 5 && start.fl.z > 5);
+        Check("rabbit clears the ground in pairs", peak.fl.z == peak.fr.z && peak.hl.z == peak.hr.z && peak.hl.z > 15 && peak.fl.z > 15);
+        Check("rabbit lands forepaws first", land.fl.z == 5 && land.fr.z == 5 && land.hl.z > 5);
+        Check("fast bounds are higher and longer", peak.hip.z > AtPhase(Act.walk, .48f).hip.z && peak.hl.x < AtPhase(Act.walk, .48f).hl.x);
+        var rig = Rig.Build(peak, bunny, -.5f, EyeMode.open, -1, .48f);
+        Check("rabbit has hocks and articulated ears", rig.bones.Count == 8 && rig.bones[2].Length == 5 && rig.bones[3].Length == 5 && rig.bones[6].Length == 4);
+        foreach (int hz in new[] { 30, 60, 180 })
+        {
+            var f = new Follower { size = .72 };
+            f.anim.bunny = true; f.jump(new P2(500, 500));
+            int jumps = 0; bool inAir = false;
+            for (int i = 0; i < hz * 2; i++)
+            {
+                f.step(1.0 / hz, At(500 + 300.0 * i / hz, 500));
+                var p = f.anim.pose;
+                bool airborne = p.fl.z > 12 && p.hl.z > 12;
+                if (airborne && !inAir) jumps++;
+                inAir = airborne;
+            }
+            Check("rabbit bounds while following at " + hz + " Hz", jumps >= 4, jumps);
+            Go(1.4, f, (t, i) => At(1100, 500));
+            Check("rabbit settles on all feet at " + hz + " Hz", f.anim.act == Act.idle && Math.Abs(f.anim.pose.hl.z - 5) < .1 && Math.Abs(f.anim.pose.fl.z - 5) < .1);
+            f.anim.bunny = false;
+            Go(1.2, f, (t, i) => At(1100, 500));
+            Check("switching back restores cat posture at " + hz + " Hz", Math.Abs(f.anim.pose.hip.z - Pose.Rest.hip.z) < .1);
+        }
+    }
+
     public static bool Logic(string path)
     {
         FrameTests();
+        RabbitTests();
         var f = Fresh(); Check("settles to idle", f.anim.act == Act.idle, f.anim.act);
         var paw = Rig.ProjectGround(M.cos(f.anim.heading) * 33, M.sin(f.anim.heading) * 33);
         Check("paws rest on the pointer", M.hypot(f.pos.x + paw.x * 0.72 - 500, f.pos.y + paw.y * 0.72 - 501) < 2);

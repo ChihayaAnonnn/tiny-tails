@@ -66,6 +66,7 @@ struct Pose
 /// Turns "what the cat is doing" into a pose, blending smoothly between moves.
 sealed class Animator
 {
+    public bool bunny;
     public Act act = Act.idle;
     public float t, time;
     public Pose pose = Pose.Rest;
@@ -92,6 +93,7 @@ sealed class Animator
         else if (a == Act.meow || a == Act.purr) motion.squash += 1.8f;
         else if (a == Act.bothPaws) motion.squash += 2.4f;
         else if (a == Act.stretch || a == Act.wake) motion.squash += 1;
+        if (bunny && Rabbit.Hopping(a) && (restart || !Rabbit.Hopping(act))) phase = 0;
         act = a; t = 0;
         if (a == Act.roll) rollAngle = 0;
         if (a == Act.play) toy = toys.Pick();
@@ -120,6 +122,7 @@ sealed class Animator
         }
         // Whole-body rotations wrap, so unwind them before blending back.
         if (act != Act.roll && abs(pose.rollY) > PI) { pose.rollY = wrapAngle(pose.rollY); motion.rollY = 0; }
+        if (bunny && Rabbit.Hopping(act)) rate = 46;
         var goal = target();
         Pose.Spring(ref pose, ref motion, goal, rate, min(dt, 0.05f));
         if (act == Act.roll) { pose.rollY = goal.rollY; motion.rollY = 0; }
@@ -156,9 +159,12 @@ sealed class Animator
     }
 
     Pose target() {
-        var p = Pose.Rest;
+        var p = bunny ? Rabbit.Rest(time) : Pose.Rest;
         float breathe = sin(time * 2.4f);
-        switch (act) {
+        if (bunny && Rabbit.Hopping(act)) Rabbit.Hop(ref p, phase, act);
+        else if (bunny && act == Act.sit) Rabbit.Sit(ref p, time);
+        else if (bunny && act == Act.sleep) Rabbit.Sleep(ref p, time);
+        else switch (act) {
         case Act.idle: case Act.purr: case Act.meow: case Act.leftPaw: case Act.rightPaw: case Act.bothPaws:
             p.head.z += breathe * 0.7f; p.chest.z += breathe * 0.4f;
             p.tailUp += sin(time * 1.7f) * 0.14f; p.tailCurl += sin(time * 1.7f - 0.9f) * 0.1f; p.tailSide = sin(time * 1.1f) * 0.3f;
@@ -167,7 +173,7 @@ sealed class Animator
         break; case Act.sit: sit(ref p);
         break; case Act.play: toy.Pose(ref p, t);
         break; case Act.loading:
-            sit(ref p);
+            if (bunny) Rabbit.Sit(ref p, time); else sit(ref p);
             p.headRoll = sin(time * 2.6f) * 0.2f; p.head.y = -sin(time * 2.6f) * 2.5f;
         break; case Act.sleep:
             if (t < 0.45f) { sit(ref p); } else { loaf(ref p); }
@@ -189,7 +195,8 @@ sealed class Animator
         break; case Act.fall:
             p.tailUp = 0.5f;
             if (t < 0.8f) {
-                run(ref p); p.head.z += 4;
+                if (bunny) Rabbit.Hop(ref p, phase, Act.run); else run(ref p);
+                p.head.z += 4;
             } else if (t < 2.15f) {
                 float k = sin(time * 9) * 1.5f;
                 p.rollX = PI * 0.9f; p.lift = 2;
@@ -236,7 +243,7 @@ sealed class Animator
         }
         if (act == Act.idle || act == Act.walk || act == Act.run) {
             float lean = push * 6, bend = max(-1, min(1, turnRate * 0.09f));
-            p.chest.x -= lean * 0.4f; p.head.x -= lean; p.head.z -= abs(lean) * 0.3f; p.hip.z -= max(0, -lean) * 0.6f; p.earBack += max(0, push) * 0.5f;
+            p.chest.x -= lean * 0.4f; p.head.x -= lean; p.head.z -= abs(lean) * 0.3f; p.hip.z -= max(0, -lean) * 0.6f; p.earBack += max(0, push) * (bunny ? .12f : .5f);
             p.tailUp -= push * 0.12f; p.tailSide -= bend * 0.8f; p.tailSideCurl -= bend * 0.05f;
             p.headYaw += bend * 0.35f; p.headRoll -= bend * 0.16f; p.head.y += bend * 3; p.hip.y -= bend * 2;
         }

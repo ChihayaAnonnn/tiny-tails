@@ -199,6 +199,7 @@ sealed class Studio : Window
         if (foreground) previewCache.Clear();
         else if (!backgroundPreview.Due(now.TotalSeconds, act == Act.idle || act == Act.sit ? 30 : 60)) return;
         float dt = last == TimeSpan.Zero ? 1 / 60f : M.clamp((float)(now - last).TotalSeconds, 0.001f, 0.05f); last = now;
+        anim.bunny = model.Current.animal == Animal.bunny;
         anim.gait = act == Act.run ? 2.7f : 1.5f; anim.step(dt);
         if (act.Duration() != null && anim.finished) Play(Act.idle);
         double z = 436 / 240.0 * VisualTreeHelper.GetDpi(this).DpiScaleX; int w = (int)(240 * z), h = (int)(220 * z);
