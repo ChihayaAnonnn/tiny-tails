@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -106,8 +107,16 @@ static class SelfTest
         }
     }
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr GetProp(IntPtr hwnd, string key);
+
     static void PowerTests()
     {
+        // Query the real HWND before its first Show without changing the user's notification mode.
+        using (var layer = new Layer(false))
+            Check("effect layer opts out of Shell fullscreen detection before show",
+                GetProp(layer.Handle, "NonRudeHWND") == (IntPtr)1);
+
         const float dt = 1f / 60;
         var powers = new Powers();
         var a = new Animator();

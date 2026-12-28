@@ -9,7 +9,17 @@ using System.Windows.Forms;
 class Layer : NativeWindow, IDisposable
 {
     Surface s;
-    public Layer(bool clickable) => CreateHandle(new CreateParams { Caption = "TinyTails layer", Style = unchecked((int)0x80000000), ExStyle = 0x80000 | 0x8 | 0x80 | 0x08000000 | (clickable ? 0 : 0x20) });
+    const string NonRude = "NonRudeHWND";
+    public bool ExcludedFromFullscreen { get; }
+
+    public Layer(bool clickable)
+    {
+        CreateHandle(new CreateParams { Caption = "TinyTails layer", Style = unchecked((int)0x80000000),
+            ExStyle = 0x80000 | 0x8 | 0x80 | 0x08000000 | (clickable ? 0 : 0x20) });
+        // Mark the HWND before its first show. Otherwise the monitor-sized effect
+        // toggles Windows Do Not Disturb whenever a particle burst starts or ends.
+        ExcludedFromFullscreen = Native.SetProp(Handle, NonRude, (IntPtr)1);
+    }
     public Surface Canvas(int w, int h) { if (s == null || s.w != w || s.h != h) { s?.Dispose(); s = new Surface(w, h); } return s; }
     public bool Present(int x, int y, double alpha)
     {
@@ -20,7 +30,15 @@ class Layer : NativeWindow, IDisposable
     public bool Move(int x, int y) => Native.SetWindowPos(Handle, IntPtr.Zero, x, y, 0, 0, 0x15); // NOSIZE | NOZORDER | NOACTIVATE
     public void Show(bool on) => Native.ShowWindow(Handle, on ? 8 : 0);
     public void Raise() => Native.SetWindowPos(Handle, (IntPtr)(-1), 0, 0, 0, 0, 0x413);        // other always-on-top windows may have covered us
-    public void Dispose() { DestroyHandle(); s?.Dispose(); s = null; }
+    public void Dispose()
+    {
+        if (Handle != IntPtr.Zero && ExcludedFromFullscreen)
+        {
+            Show(false);
+            Native.RemoveProp(Handle, NonRude);
+        }
+        DestroyHandle(); s?.Dispose(); s = null;
+    }
 }
 
 /// Hears clicks and scrolling anywhere on the screen. It never registers for the keyboard.
@@ -208,6 +226,8 @@ sealed class PowerLayer : IDisposable
         if (!Native.GetMonitorInfo(Native.MonitorFromPoint(at, 2), ref info)) { Hide(); return; }
         var r = info.all;
         win ??= new Layer(false);
+        // If the shell marker could not be set, leave the last pixel row uncovered.
+        if (!win.ExcludedFromFullscreen && r.b - r.t > 1) r.b--;
         var surface = win.Canvas(r.r - r.l, r.b - r.t);
         float dpi = (float)scale;
         var view = new V4(r.l / dpi, -r.b / dpi, surface.w / dpi, surface.h / dpi);
