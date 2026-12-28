@@ -17,7 +17,9 @@ sealed partial class Studio
     readonly TextBlock count = new() { Foreground = Soft, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
     readonly StudioScene scene = new();
     readonly UI.ContentDialogHost dialogs = new();
-    readonly Viewbox previewScale = new() { MaxHeight = 540, Margin = new Thickness(0, 38, 0, 22) };
+    const float StageHeight = 400, CropTop = 45, StageVisible = 344;
+    readonly Border stage = new() { Width = 436, Height = StageVisible, IsHitTestVisible = false };
+    readonly Viewbox previewScale = new() { MaxHeight = 540, Margin = new Thickness(0, 76, 0, 34) };
 
     static ScrollViewer Scroller() => new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto, PanningMode = PanningMode.VerticalOnly };
@@ -225,13 +227,8 @@ sealed partial class Studio
         delete.Margin = new Thickness(6, 0, 0, 0); tools.Children.Add(delete);
         DockAt(top, tools, Dock.Right);
         var titles = new StackPanel(); titles.Children.Add(petName); titles.Children.Add(description); top.Children.Add(titles);
-        var view = new Canvas { Width = 436, Height = 344, ClipToBounds = true, IsHitTestVisible = false };
-        foreach (var image in new[] { sparks, stage })
-        {
-            image.Width = 436; image.Height = 400; Canvas.SetTop(image, -45); view.Children.Add(image);
-        }
         var pad = new Grid { Background = Brushes.Transparent, Cursor = Cursors.SizeWE };
-        previewScale.Child = view;
+        previewScale.Child = stage;
         pad.Children.Add(previewScale);
         double grab = 0;
         pad.MouseLeftButtonDown += (_, e) => { grab = e.GetPosition(pad).X; pad.CaptureMouse(); };

@@ -31,7 +31,7 @@ sealed partial class Studio : UI.FluentWindow
     static Brush Tile => Toy.B("F5F6F9");
 
     readonly Model model; readonly Animator anim = new Animator(); Act act = Act.idle; bool bones, filling; int tab;
-    readonly Image stage = new Image { Stretch = Stretch.Fill }, badge = new Image { Width = 36, Height = 36, VerticalAlignment = VerticalAlignment.Center };
+    readonly Image badge = new Image { Width = 36, Height = 36, VerticalAlignment = VerticalAlignment.Center };
     readonly StackPanel side = new() { Margin = new Thickness(18, 16, 18, 8) }, gallery = new();
     readonly ScrollViewer shelf = Scroller(), panel = Scroller();
     readonly PlaySwitch power;
@@ -43,13 +43,11 @@ sealed partial class Studio : UI.FluentWindow
     static readonly string[] Names = { "edit.coat", "edit.face", "edit.shape", "edit.extras", "edit.sticker", "tab.cursor" };
     readonly Dictionary<Act, Button> moves = new Dictionary<Act, Button>();
     readonly FrameClock previewClock = new();
-    readonly FrameCache previewCache = new FrameCache();
+    readonly PetPainter preview = new();
     readonly Powers powers = new();
-    readonly Image sparks = new() { Stretch = Stretch.Fill, IsHitTestVisible = false };
-    Surface sparkCanvas;
-    WriteableBitmap sparkFrame;
     Act? previewCue;
-    WriteableBitmap frame; Surface canvas; TimeSpan last; string shown = "", listed = "", form = "";
+    TimeSpan last; string shown = "", listed = "", form = "";
+    bool previewVisible;
     readonly Button globe;
     readonly DispatcherTimer sign = new() { Interval = TimeSpan.FromSeconds(0.3) };
     readonly List<Action> words = new();
@@ -77,7 +75,7 @@ sealed partial class Studio : UI.FluentWindow
         sign.Tick += (o, e) => { sign.Stop(); Icon = Source(Still.AppIcon(model.Current, 128)); };       // the taskbar icon follows once things settle
         Speak(); Play(Act.idle); Tab(tab); Refresh();
         model.Changed += Refresh; model.Toggled += Refresh; model.SizeChanged += SyncSize; model.Spoke += Speak; CompositionTarget.Rendering += Tick;
-        Closed += (o, e) => { model.Changed -= Refresh; model.Toggled -= Refresh; model.SizeChanged -= SyncSize; model.Spoke -= Speak; CompositionTarget.Rendering -= Tick; sign.Stop(); talk.IsOpen = false; canvas?.Dispose(); sparkCanvas?.Dispose(); model.Save(); };
+        Closed += (o, e) => { model.Changed -= Refresh; model.Toggled -= Refresh; model.SizeChanged -= SyncSize; model.Spoke -= Speak; CompositionTarget.Rendering -= Tick; sign.Stop(); talk.IsOpen = false; preview.Dispose(); model.Save(); };
     }
 
     static string L(string key, params string[] fill) => Lang.L(key, fill);
@@ -143,42 +141,46 @@ sealed partial class Studio : UI.FluentWindow
         var now = ((RenderingEventArgs)e).RenderingTime; if (now == last || WindowState == WindowState.Minimized) return;
         bool foreground = IsActive;
         if (!previewClock.PreviewDue(now.TotalSeconds, foreground, act, model.set.previewFps)) return;
-        if (foreground) previewCache.Clear();
         float dt = last == TimeSpan.Zero ? 1 / 60f : M.clamp((float)(now - last).TotalSeconds, 0.001f, 0.05f); last = now;
         // Replay only on the stage. Sound belongs to the button press, not the loop.
         if (anim.finished) { anim.play(act, true); previewCue = act; }
         anim.bunny = model.Current.animal == Animal.bunny;
         anim.gait = act == Act.run ? 2.7f : 1.5f; anim.step(dt);
-        // Size the render target to the stage, rounding up to avoid reallocating on every resize pixel.
-        double pixels = Math.Max(320, previewScale.ActualWidth) * VisualTreeHelper.GetDpi(this).DpiScaleX;
-        int w = (int)Math.Ceiling(pixels / 32) * 32;
-        double z = w / 240.0;
-        int h = (int)Math.Ceiling(220 * z);
-        if (canvas == null || canvas.w != w) { canvas?.Dispose(); canvas = new Surface(w, h); frame = new WriteableBitmap(w, h, 96, 96, PixelFormats.Pbgra32, null); stage.Source = frame; }
-        PreviewPowers(dt, w, h);
-        if (!Still.Live(canvas, anim, model.Current, (float)z, 0, 0, bones, foreground ? null : previewCache)) return;
-        Native.GdiFlush(); frame.WritePixels(new Int32Rect(0, 0, w, h), canvas.bits, w * h * 4, w * 4);
-    }
+        // Use the actual nested Viewbox transform, including the workspace scale and DPI.
+        var source = System.Windows.Interop.HwndSource.FromVisual(stage) as System.Windows.Interop.HwndSource;
+        if (source == null || stage.ActualWidth <= 0 || !stage.IsVisible || dialogs.Content != null)
+        {
+            if (previewVisible) preview.Hide();
+            previewVisible = PreviewLit = false;
+            return;
+        }
+        var bounds = PreviewBounds(this);
+        var pixels = Rect.Transform(bounds, source.CompositionTarget.TransformToDevice);
+        if (pixels.Width < 1 || pixels.Height < 1) return;
+        int w = (int)Math.Ceiling(pixels.Width / 32) * 32;
+        int h = (int)Math.Ceiling(w * Rig.CanvasH / (double)Rig.CanvasW);
+        var transform = new System.Numerics.Matrix3x2((float)(pixels.Width / w), 0, 0,
+            (float)(pixels.Height / h), (float)pixels.Left, (float)pixels.Top);
+        var layout = new Renderer.Composition.Layout(transform, h * CropTop / StageHeight, h * (CropTop + StageVisible) / StageHeight);
 
-    void PreviewPowers(float dt, int w, int h)
-    {
         // The preview runs in place. Carry the trail backwards through the fixed canvas.
         var s = model.Current;
         float speed = anim.act == Act.run ? 420 : 0;
         var drift = Rig.ProjectGround(-M.cos(anim.heading) * speed, -M.sin(anim.heading) * speed);
         powers.Step(dt, s, new(Rig.OriginX, Rig.OriginY), 1, anim, previewCue, new(drift.x, drift.y));
         previewCue = null;
-        if (powers.Empty) { sparks.Source = null; return; }
-        if (sparkCanvas == null || sparkCanvas.w != w || sparkCanvas.h != h)
+        var sparks = powers.Empty ? null : powers.Sparks(s, 1);
+        var result = preview.Draw(source.Handle, anim, s, w, h, w / (float)Rig.CanvasW, 0, 0, 1,
+            bones, !foreground, sparks, layout);
+        if (result != PetFrame.Dropped)
         {
-            sparkCanvas?.Dispose();
-            sparkCanvas = new Surface(w, h);
-            sparkFrame = new WriteableBitmap(w, h, 96, 96, PixelFormats.Pbgra32, null);
+            previewVisible = true;
+            PreviewLit = sparks is { Count: > 0 };
         }
-        Renderer.Shared.DrawPowers(powers.Sparks(s, 1), sparkCanvas, new V4(0, 0, Rig.CanvasW, Rig.CanvasH));
-        sparkFrame.WritePixels(new Int32Rect(0, 0, w, h), sparkCanvas.bits, w * h * 4, w * 4);
-        sparks.Source = sparkFrame;
     }
+
+    Rect PreviewBounds(Visual root) => stage.TransformToAncestor(root).TransformBounds(
+        new Rect(0, -CropTop, stage.Width, StageHeight));
 
     static readonly Dictionary<string, BitmapSource> thumbs = new Dictionary<string, BitmapSource>();
     static BitmapSource Source(System.Drawing.Bitmap b)
@@ -476,7 +478,31 @@ sealed partial class Studio : UI.FluentWindow
     {
         var root = (FrameworkElement)Content; var r = new RenderTargetBitmap((int)root.ActualWidth, (int)root.ActualHeight, 96, 96, PixelFormats.Pbgra32); var v = new DrawingVisual();
         using (var g = v.RenderOpen()) { g.DrawRectangle(Page, null, new Rect(0, 0, root.ActualWidth, root.ActualHeight)); g.DrawRectangle(new VisualBrush(root) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top }, null, new Rect(0, 0, root.ActualWidth, root.ActualHeight)); }
-        r.Render(v); var e = new PngBitmapEncoder(); e.Frames.Add(BitmapFrame.Create(r)); using (var f = System.IO.File.Create(path)) e.Save(f);
+        r.Render(v);
+        // RenderTargetBitmap omits DirectComposition visuals. Recreate just the
+        // requested still in the same coordinates for offscreen PNG exports.
+        if (previewVisible && dialogs.Content == null)
+        {
+            var area = PreviewBounds(root);
+            int w = (int)Math.Ceiling(area.Width), h = (int)Math.Ceiling(area.Height);
+            using var shot = new Surface(w, h);
+            var pet = new DrawingVisual();
+            using (var g = pet.RenderOpen())
+            {
+                g.PushClip(new RectangleGeometry(stage.TransformToAncestor(root).TransformBounds(new Rect(stage.RenderSize))));
+                void Add() => g.DrawImage(BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, shot.bits, w * h * 4, w * 4), area);
+                if (!powers.Empty)
+                {
+                    Renderer.Shared.DrawPowersBitmap(powers.Sparks(model.Current, 1), shot, new V4(0, 0, Rig.CanvasW, Rig.CanvasH));
+                    Add();
+                }
+                Still.Snapshot(shot, anim, model.Current, w / (float)Rig.CanvasW, bones: bones);
+                Add();
+                g.Pop();
+            }
+            r.Render(pet);
+        }
+        var e = new PngBitmapEncoder(); e.Frames.Add(BitmapFrame.Create(r)); using (var f = System.IO.File.Create(path)) e.Save(f);
     }
     public static void Snap(FrameworkElement e, string path)
     {
@@ -485,7 +511,8 @@ sealed partial class Studio : UI.FluentWindow
     }
     public static int Count(FrameworkElement e, string tag) => Inside(e).Count(x => x is Button && (x.Tag as string) == tag);
     public void OpenTab(int i) => Tab(i);
-    public bool PreviewLit => sparks.Source != null;
+    public bool PreviewLit { get; private set; }
+    internal bool PreviewVisible => previewVisible;
     internal (Act move, float time) Preview => (anim.act, anim.t);
     internal void TestDelete() => delete.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
     internal UI.ContentDialog CurrentDialog => dialogs.Content as UI.ContentDialog;

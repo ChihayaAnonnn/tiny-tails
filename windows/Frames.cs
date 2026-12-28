@@ -87,7 +87,6 @@ sealed class FrameCache
 {
     RigFrame last;
     Style style;
-    Surface target;
     float zoom, x, y;
 
     static bool Near(V4 a, V4 b, float d) =>
@@ -113,13 +112,13 @@ sealed class FrameCache
 
     public void Clear() => last = null;
 
-    public bool Reuse(Surface to, RigFrame f, Style s, float scale, float ox, float oy)
+    public bool Reuse(RigFrame f, Style s, float scale, float ox, float oy)
     {
         const float pixels = 0.20f;
-        if (last != null && target == to && style == s && scale == zoom &&
+        if (last != null && style == s && scale == zoom &&
             Math.Abs(ox - x) * scale < .02f && Math.Abs(oy - y) * scale < .02f &&
             Same(f, pixels / scale)) return true;
-        target = to; last = f; style = s; zoom = scale; x = ox; y = oy;
+        last = f; style = s; zoom = scale; x = ox; y = oy;
         return false;
     }
 }

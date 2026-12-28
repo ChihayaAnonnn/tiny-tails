@@ -20,6 +20,8 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="powers.hlsl" LogicalName="powers.hlsl" />
+    <EmbeddedResource Include="yarn.hlsl" LogicalName="yarn.hlsl" />
+    <EmbeddedResource Include="ink.hlsl" LogicalName="ink.hlsl" />
     <EmbeddedResource Include="cat.hlsl" LogicalName="cat.hlsl" />
     <EmbeddedResource Include="WindowsStrings.json" LogicalName="WindowsStrings.json" />
     <EmbeddedResource Include="..\Languages\*.json" LogicalName="lang.%(Filename)%(Extension)" WithCulture="false" />

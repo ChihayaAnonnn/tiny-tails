@@ -11,22 +11,24 @@ static class Still
 {
     public static readonly RectangleF Whole = new RectangleF(0, 0, 240, 220);
 
-    /// Draws the character as it is right now. (ox, oy) is the canvas point at the bottom left corner of the picture.
-    /// Returns false if the last image on this surface can be reused.
-    public static bool Live(Surface to, Animator a, Style s, float scale, float ox = 0, float oy = 0, bool bones = false, FrameCache cache = null)
+    // Bitmap output is only needed for export sheets and test snapshots.
+    public static void Snapshot(Surface to, Animator a, Style s, float scale, bool bones = false)
     {
+        var f = Build(a, s);
         bool pic = s.animal == Animal.picture;
-        var f = Rig.Build(a.pose, s, a.heading + a.spin, a.eyes, a.act == Act.loading ? M.frac(a.time * 1.1f) : -1, a.time, wind: a.wind);
-        bool extras = pic || bones || Effects.Active(a);
-        if (cache != null)
-        {
-            if (extras || (a.act != Act.idle && a.act != Act.sit) || a.eyes == EyeMode.dizzy) cache.Clear();
-            else if (cache.Reuse(to, f, s, scale, ox, oy)) return false;
-        }
-        if (pic) to.Clear(); else Renderer.Shared.Draw(f, to, scale, ox, oy);
-        if (!extras) return true;
-        using (var g = Graphics.FromImage(to.bmp)) { Effects.Setup(g, to.h, scale, ox, oy); if (pic) Sticker.Draw(g, a, s); Effects.Draw(g, a, f, s, bones && !pic); }
-        return true;
+        if (pic) to.Clear(); else Renderer.Shared.Draw(f, to, scale);
+        if (pic || bones || Effects.Active(a)) Decorate(to, a, f, s, scale, 0, 0, bones);
+    }
+
+    internal static RigFrame Build(Animator a, Style s) =>
+        Rig.Build(a.pose, s, a.heading + a.spin, a.eyes, a.act == Act.loading ? M.frac(a.time * 1.1f) : -1, a.time, wind: a.wind);
+
+    internal static void Decorate(Surface to, Animator a, RigFrame f, Style s, float scale, float ox, float oy, bool bones = false)
+    {
+        using var g = Graphics.FromImage(to.bmp);
+        Effects.Setup(g, to.h, scale, ox, oy);
+        if (s.animal == Animal.picture) Sticker.Draw(g, a, s);
+        Effects.Draw(g, a, f, s, bones && s.animal != Animal.picture);
     }
 
     public static Bitmap Image(Style s, Act act = Act.idle, float t = 0, float heading = -2.3f, float scale = 2, RectangleF? crop = null, float shadow = 1, bool bones = false, Func<Pose, Pose> tweak = null)
@@ -130,8 +132,8 @@ static class Still
                 f.step(dt, new MouseSample { p = at, leftClicks = i == 60 ? 1 : 0 });
                 powers.Step(dt, s, new((float)f.pos.x, (float)f.pos.y), k, f.anim, f.cue);
             }
-            Renderer.Shared.DrawPowers(powers.Sparks(s, k), fx, new V4(0, 0, fx.w, fx.h));
-            Live(pet, f.anim, s, k);
+            Renderer.Shared.DrawPowersBitmap(powers.Sparks(s, k), fx, new V4(0, 0, fx.w, fx.h));
+            Snapshot(pet, f.anim, s, k);
             g.DrawImageUnscaled(fx.bmp, col * fx.w, row * fx.h);
             g.DrawImageUnscaled(pet.bmp, col * fx.w + (int)(f.pos.x - Rig.OriginX * k),
                                 (row + 1) * fx.h - (int)(f.pos.y - Rig.OriginY * k) - pet.h);

@@ -58,20 +58,20 @@ static class SelfTest
         var cache = new FrameCache();
         var style = Style.Builtins[0];
         RigFrame Frame(float x) { var p = Pose.Rest; p.head.x += x; return Rig.Build(p, style, 0, EyeMode.open, -1, 0); }
-        bool Hit(float x) => cache.Reuse(null, Frame(x), style, 1, 0, 0);
+        bool Hit(float x) => cache.Reuse(Frame(x), style, 1, 0, 0);
         Check("reuse identical projected pose", !Hit(0) && Hit(0));
         Check("redraw significant movement", !Hit(3));
         var blink = Frame(3); blink.u.p1.w = 0;
-        Check("blink invalidates cached face", !cache.Reuse(null, blink, style, 1, 0, 0));
+        Check("blink invalidates cached face", !cache.Reuse(blink, style, 1, 0, 0));
         Check("eyes open again", !Hit(3));
-        Check("invalidate for subpixel origin", !cache.Reuse(null, Frame(3), style, 1, .5f, 0));
-        Check("invalidate for changed scale", !cache.Reuse(null, Frame(3), style, 2, .5f, 0));
-        Check("invalidate for changed style", !cache.Reuse(null, Frame(3), Style.Builtins[1], 2, .5f, 0));
+        Check("invalidate for subpixel origin", !cache.Reuse(Frame(3), style, 1, .5f, 0));
+        Check("invalidate for changed scale", !cache.Reuse(Frame(3), style, 2, .5f, 0));
+        Check("invalidate for changed style", !cache.Reuse(Frame(3), Style.Builtins[1], 2, .5f, 0));
         bool Offset(float x)
         {
             var frame = Frame(0);
             frame.u.headC.x += x;
-            return cache.Reuse(null, frame, style, 1, 0, 0);
+            return cache.Reuse(frame, style, 1, 0, 0);
         }
         Check("small movements accumulate against last displayed image", !Offset(0) && Offset(.12f) && !Offset(.24f));
         cache.Clear();
@@ -84,7 +84,7 @@ static class SelfTest
         {
             sitting.seek(tick / 15f);
             var f = Rig.Build(sitting.pose, style, sitting.heading, sitting.eyes, -1, sitting.time);
-            if (cache.Reuse(null, f, style, .72f, 0, 0)) reused++;
+            if (cache.Reuse(f, style, .72f, 0, 0)) reused++;
         }
         Check("seated animation redraws and reuses frames", reused > 0 && reused < 150, reused + " of 150");
     }
@@ -135,9 +135,8 @@ static class SelfTest
     static void PowerTests()
     {
         // Query the real HWND before its first Show without changing the user's notification mode.
-        using (var layer = new Layer(false))
-            Check("effect layer opts out of Shell fullscreen detection before show",
-                GetProp(layer.Handle, "NonRudeHWND") == (IntPtr)1);
+        using (var layer = new Layer())
+            Check("composition HWND opts out before first show", GetProp(layer.Handle, "NonRudeHWND") == (IntPtr)1);
 
         const float dt = 1f / 60;
         var powers = new Powers();
@@ -170,6 +169,99 @@ static class SelfTest
         Check("stickers do not emit particles", powers.Empty);
     }
 
+    // Exercise the desktop effect path on a hidden HWND without injecting input.
+    static void CompositionTests()
+    {
+        using var desktop = new PowerLayer();
+        using var bitmap = new Surface(96, 96);
+        using var trace = new FrameTrace();
+        int i = 0;
+        foreach (var style in Style.Builtins.Where(s => s.hero != Power.none))
+        {
+            var powers = new Powers();
+            powers.Step(1f / 60, style, new(48, 24), 1, new Animator(), Act.leftPaw);
+            var sparks = powers.Sparks(style, 1);
+            int w = i++ < 3 ? 96 : 128;
+            var bounds = new Native.RECT { t = -96, r = w };
+            trace.Begin(0);
+            bool sent = false;
+            for (int retry = 0; !sent && retry < 20; retry++)
+            {
+                if (retry > 0) Thread.Sleep(5);
+                sent = desktop.Submit(bounds, 1, i % 2 == 0 ? .5f : 1, sparks, trace);
+            }
+            Check(style.name + " composition submits without readback", sent && trace.ReadbackBytes == 0 && sparks.Count > 0);
+            Renderer.Shared.DrawPowersBitmap(sparks, bitmap, new(0, 0, 96, 96));
+            Check(style.name + " image export reads BGRA", trace.ReadbackBytes == 96 * 96 * 4);
+        }
+    }
+
+    static void PetCompositionTests()
+    {
+        using var pet = new PetLayer();
+        var cat = Style.Builtins[0];
+        var rabbit = Style.Builtins.First(s => s.id == "bunny");
+        var sticker = new Style { animal = Animal.picture };
+        var a = new Animator();
+        PetFrame Draw(Style style, Act act, float time, float opacity = 1, int width = 174)
+        {
+            a.bunny = style.animal == Animal.bunny;
+            a.play(act); a.seek(time);
+            for (int i = 0; i < 20; i++)
+            {
+                var result = pet.Draw(a, style, width, 160, .72f, -.25f, -.5f, opacity);
+                if (result != PetFrame.Dropped) return result;
+                Thread.Sleep(5);
+            }
+            return PetFrame.Dropped;
+        }
+
+        long before = Renderer.ReadbackBytes;
+        Check("pet is marked before show", GetProp(pet.Handle, "NonRudeHWND") == (IntPtr)1);
+        Check("first pet frame reaches composition", Draw(cat, Act.idle, 0) == PetFrame.Presented);
+        Check("opacity alone reuses the pet frame", Draw(cat, Act.idle, 0, .5f) == PetFrame.Reused);
+        Check("resizing invalidates cached pixels", Draw(cat, Act.idle, 0, .5f, 200) == PetFrame.Presented);
+        Check("rabbit hop reaches composition", Draw(rabbit, Act.run, .16f) == PetFrame.Presented);
+        Check("speech over pet", Draw(cat, Act.meow, .4f) == PetFrame.Presented);
+        Check("sticker replaces the rig", Draw(sticker, Act.run, .2f) == PetFrame.Presented);
+        Check("sticker with speech", Draw(sticker, Act.meow, .4f) == PetFrame.Presented);
+        Check("clean pet after extras", Draw(cat, Act.idle, 0) == PetFrame.Presented);
+        Check("no desktop pet pixel readback", Renderer.ReadbackBytes == before);
+        using var preview = new Surface(174, 160);
+        Still.Snapshot(preview, a, cat, .72f);
+        Check("bitmap export reads the pet once", Renderer.ReadbackBytes - before == 174 * 160 * 4);
+    }
+
+    [DllImport("gdi32.dll")] static extern IntPtr CreateRectRgn(int l, int t, int r, int b);
+    [DllImport("gdi32.dll")] static extern bool PtInRegion(IntPtr region, int x, int y);
+    [DllImport("user32.dll")] static extern int GetWindowRgn(IntPtr hwnd, IntPtr region);
+
+    static void YarnCompositionTests()
+    {
+        using var ball = new Yarn.Ball();
+        long before = Renderer.ReadbackBytes;
+        foreach (int n in new[] { 64, 96, 128 })
+        {
+            ball.Draw(n, 0);
+            bool sent = false;
+            for (int i = 0; i < 10 && !sent; i++)
+            {
+                Thread.Sleep(5);
+                sent = ball.Draw(n, 1.2f);
+            }
+            Check($"yarn {n}px rotates and stops submitting", sent && !ball.NeedsRedraw);
+            var region = CreateRectRgn(0, 0, 0, 0);
+            try
+            {
+                Check($"yarn {n}px center is clickable and corners pass through",
+                    GetWindowRgn(ball.Handle, region) > 0 && PtInRegion(region, n/2, n/2) &&
+                    !PtInRegion(region, 2, 2) && !PtInRegion(region, n-3, n-3));
+            }
+            finally { Native.DeleteObject(region); }
+        }
+        Check("no yarn pixel readback", Renderer.ReadbackBytes == before);
+    }
+
     static void ProfileTests()
     {
         var root = Directory.CreateTempSubdirectory("TinyTails-test-");
@@ -193,6 +285,9 @@ static class SelfTest
     {
         ProfileTests();
         PowerTests();
+        CompositionTests();
+        PetCompositionTests();
+        YarnCompositionTests();
         var heroes = Style.Builtins.Where(s => s.hero != Power.none).ToArray();
         Check("six heroes and twelve original styles", heroes.Length == 6 && Style.Builtins.Length == 18 && heroes.Select(s => s.hero).Distinct().Count() == 6);
         Check("hero styles round trip", heroes.All(s => Style.FromJson(JsonSerializer.SerializeToElement(s.ToJson())).Key == s.Key));
@@ -329,13 +424,23 @@ static class SelfTest
             else if (t > 10) return null;
             return m;
         };
-        o.watch = (t, s, f) => { frames++; seen.Add(f.anim.act); if (t > next) { next = t + 0.5; s.bmp.Save(Path.Combine(dir, $"frame{++n:00}.png"), ImageFormat.Png); } };
+        o.watch = (t, f) =>
+        {
+            frames++; seen.Add(f.anim.act);
+            if (t <= next) return;
+            next = t + .5;
+            // The live pet stays on the GPU. Render only the snapshots requested by this test.
+            float z = (float)(f.size * f.shrink);
+            using var snap = new Surface((int)Math.Ceiling(Rig.CanvasW * z) + 1, (int)Math.Ceiling(Rig.CanvasH * z) + 1);
+            Still.Snapshot(snap, f.anim, model.Current, z);
+            snap.bmp.Save(Path.Combine(dir, $"frame{++n:00}.png"), ImageFormat.Png);
+        };
         var w = System.Diagnostics.Stopwatch.StartNew(); o.Start(); Thread.Sleep(4800); Shot(Path.Combine(dir, "screen.png")); end.WaitOne(20000); double secs = w.Elapsed.TotalSeconds; o.Stop();
         Check("the cat runs on screen", o.failed == null && frames > 50, $"{frames} frames in {secs:0.0} s, software drawing: {Renderer.Shared.Software} {o.failed}");
         foreach (var a in new[] { Act.run, Act.leftPaw, Act.roll, Act.meow, Act.fall }) Check("shows " + a, seen.Contains(a));
 
         // Real input, sent through Windows itself
-        long arrow = SystemPointer.Fingerprint(); seen.Clear(); o = new Overlay(model); o.watch = (t, s, f) => { lock (seen) seen.Add(f.anim.act); };
+        long arrow = SystemPointer.Fingerprint(); seen.Clear(); o = new Overlay(model); o.watch = (t, f) => { lock (seen) seen.Add(f.anim.act); };
         o.Start(); Thread.Sleep(1500); long dot = SystemPointer.Fingerprint(); Check("the arrow turns into a dot", dot != arrow);
         void Send(int x, int y, int data, int flags) => Native.SendInput(1, new[] { new Native.MOUSEINPUT { dx = x, dy = y, data = data, flags = flags } }, System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.MOUSEINPUT)));
         void Move(double x, double y) => Send((int)(x * 65535), (int)(y * 65535), 0, 0x8001);
@@ -447,6 +552,7 @@ static class SelfTest
         // Like real button input, async dialogs need the WPF dispatcher synchronization context.
         s.Dispatcher.BeginInvoke(new Action(s.TestDelete)); Wait(.4);
         Check("Fluent delete confirmation opens", s.CurrentDialog != null);
+        Check("composition stays behind modal controls", !s.PreviewVisible);
         s.Snap(Path.Combine(dir, "studio-confirm.png"));
         s.Dispatcher.BeginInvoke(new Action(() => s.CurrentDialog?.Hide(Wpf.Ui.Controls.ContentDialogResult.None))); Wait(.5);
         Check("cancel keeps the selected pet", s.CurrentDialog == null && model.custom.Any(x => x.id == custom));
@@ -488,7 +594,12 @@ static class SelfTest
         Check("switches languages while open", bad == null && model.custom.Count == 0, bad); step = "language menu"; var menu = s.Languages(); Check("the picker lists every language", Studio.Count(menu, "language") == Lang.All.Count + 1, Studio.Count(menu, "language")); s.OpenLanguages(true); Wait(0.3); Check("the picker opens", s.LanguagesOpen); if (!offscreen) Shot(Path.Combine(dir, "picker-screen.png")); s.OpenLanguages(false); Wait(0.3); Check("the picker closes", !s.LanguagesOpen && bad == null, bad); model.Speak("en");
         step = "hero preview";
         model.Speak("zh-Hans"); model.Select("frostbun"); s.OpenTab(3); s.TestMove(Act.run); Wait(.65);
-        Check("Frostbun preview emits ice", s.PreviewLit);
+        Check("Frostbun preview emits ice", s.PreviewVisible && s.PreviewLit);
+        long previewBytes = Renderer.ReadbackBytes;
+        float previewTime = s.Preview.time;
+        Wait(.3);
+        Check("animated Studio pet and trail submit without pixel readback",
+            s.PreviewVisible && s.PreviewLit && s.Preview.time != previewTime && Renderer.ReadbackBytes == previewBytes);
         s.Snap(Path.Combine(dir, "studio-frostbun.png"));
         void PickPower(Power power) => s.TestTile(Lang.L("edit.power") + ": " + Lang.L("power." + power));
         PickPower(Power.fire);
