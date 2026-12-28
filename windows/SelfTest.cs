@@ -9,6 +9,10 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Windows.Threading;
+using System.Windows.Automation;
+using System.Windows.Input;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 
 /// The Mac app's checks, plus a few that only make sense on Windows. A scripted mouse is used, so the real pointer never moves.
 static class SelfTest
@@ -29,9 +33,27 @@ static class SelfTest
         Check("hidden skips rendering, wake draws immediately", !clock.Due(1, 0) && clock.Due(1.001, 60));
         Check("no catch-up burst after stall", clock.Due(4, 60) && !clock.Due(4.001, 60));
         var follower = Fresh();
-        Check("quiet lowers refresh, input wakes it", FrameClock.Rate(follower, true, false) == 15 && FrameClock.Rate(follower, false, false) == 60);
+        Check("quiet lowers refresh, input wakes it", FrameClock.Rate(follower, true, false, 144) == 15 && FrameClock.Rate(follower, false, false, 144) == 144);
         follower.anim.play(Act.sleep); follower.anim.seek(4);
-        Check("sleep and fade rates", FrameClock.Rate(follower, true, false) == 5 && FrameClock.Rate(follower, true, true) == 60);
+        Check("sleep and fade rates", FrameClock.Rate(follower, true, false, 30) == 5 && FrameClock.Rate(follower, true, true, 30) == 30);
+        foreach (int fps in FrameClock.Limits)
+        {
+            var pacer = new FrameClock();
+            int frames = 0;
+            for (int i = 0; i < 1000; i++) if (pacer.Due(i / 1000.0, fps)) frames++;
+            Check($"desktop pacing at {fps} FPS", frames == fps, frames);
+        }
+        Check("switching active caps takes effect immediately", clock.Due(4.002, 30) && clock.Due(4.003, 120));
+        int PreviewFrames(int hz, int limit, bool active, Act move)
+        {
+            var pacer = new FrameClock();
+            return Enumerable.Range(0, hz).Count(i => pacer.PreviewDue((double)i / hz, active, move, limit));
+        }
+        Check("foreground preview follows display by default", PreviewFrames(165, 0, true, Act.idle) == 165);
+        Check("preview limits on different displays", PreviewFrames(144, 120, true, Act.run) == 120 &&
+            PreviewFrames(60, 144, true, Act.walk) == 60 && PreviewFrames(120, 30, true, Act.run) == 30);
+        Check("background preview preserves lower limits", PreviewFrames(144, 0, false, Act.run) == 60 &&
+            PreviewFrames(144, 144, false, Act.idle) == 30 && PreviewFrames(144, 30, false, Act.walk) == 30);
 
         var cache = new FrameCache();
         var style = Style.Builtins[0];
@@ -240,10 +262,17 @@ static class SelfTest
         var mac = Style.FromJson(JsonSerializer.Deserialize<JsonElement>("{\"id\":\"X\",\"name\":\"From a Mac\",\"animal\":\"fox\",\"pattern\":2,\"accessory\":\"bow\",\"fluff\":2.4000000953674316,\"nose\":true,\"emoji\":\"\U0001F438\"}")); Check("opens a style made on a Mac", mac.animal == Animal.fox && mac.pattern == Pattern.tuxedo && mac.accessory == Accessory.bow && mac.nose);
         var legacy = JsonSerializer.Deserialize<Settings>("""{"sounds":true,"soundVolume":0.35,"size":88,"language":"zh-Hans"}""", Store.Json);
         Check("reads existing Windows settings and keeps defaults for omitted fields", legacy.sounds && legacy.soundVolume == .35 && legacy.size == 88 && legacy.language == "zh-Hans" && legacy.hidePointer);
+        Check("old profiles keep prior frame rates", legacy.desktopFps == 60 && legacy.previewFps == 0);
         var saved = JsonSerializer.SerializeToElement(mac.ToJson(), Store.Json);
         Check("preserves cross-platform style encoding", saved.GetProperty("pattern").GetInt32() == 2 && saved.GetProperty("animal").GetString() == "fox" && saved.GetProperty("accessory").GetString() == "bow");
         Check("new settings start muted", !new Settings().sounds);
         var a1 = new Model(); a1.SetSounds(false);
+        a1.set.desktopFps = -5; a1.set.previewFps = 9999; a1.Save();
+        var fallback = new Model().set;
+        Check("unsupported limits fall back safely", fallback.desktopFps == 60 && fallback.previewFps == 0);
+        a1.set.desktopFps = 120; a1.set.previewFps = 30; a1.Save();
+        var rates = new Model().set;
+        Check("independent frame rate limits survive restart", rates.desktopFps == 120 && rates.previewFps == 30);
         int changes = 0; a1.Changed += () => changes++;
         a1.SetSounds(true); a1.Save();
         Check("sound can be restored and remembered", new Model().set.sounds && changes == 1);
@@ -343,6 +372,59 @@ static class SelfTest
         }) { IsBackground = true }.Start();
     }
 
+    static void TrayTests(Studio studio, Model model, string dir, Action<double> wait)
+    {
+        var area = new Native.RECT { l = -1920, t = -200, r = 0, b = 840 };
+        var a = TrayPanel.Position(new Native.POINT { x = -5, y = 862 }, area, 528, 768);
+        var b = TrayPanel.Position(new Native.POINT { x = -1915, y = -219 }, area, 528, 768);
+        Check("tray fits negative monitor coordinates and top/bottom taskbars",
+            a.x == -528 && a.y == 72 && b.x == -1920 && b.y == -200);
+        model.Speak("zh-Hans"); model.Select("frostbun"); model.Toggle(true); model.SetSize(72);
+        studio.OpenTab(5);
+        bool opened = false, quit = false;
+        var overlay = new Overlay(model);
+        var window = new TrayPanel(model, overlay, () => opened = true, () => quit = true)
+            { ShowActivated = false, Left = -20000, Top = -20000 };
+        window.Show(); wait(.35);
+        var root = (System.Windows.FrameworkElement)window.Content;
+        Studio.Snap(root, Path.Combine(dir, "tray.png"));
+        var controls = Studio.Inside(root).ToList();
+        var buttons = controls.OfType<Button>().ToList();
+        Button Named(string name) => buttons.First(x => AutomationProperties.GetName(x) == name);
+        void Click(ButtonBase button) => button.RaiseEvent(new System.Windows.RoutedEventArgs(ButtonBase.ClickEvent));
+        Check("tray shows current animal on opening", controls.OfType<ScrollViewer>().Single().HorizontalOffset > 0);
+        Click(buttons.First(x => (string)x.Tag == model.custom.Last().id));
+        Check("tray selects custom pets", model.Current.id == model.custom.Last().id);
+        Click(buttons.First(x => (string)x.Tag == "midnight")); wait(.2);
+        Check("tray selects built-in pets", model.Current.id == "midnight");
+        Studio.Snap(root, Path.Combine(dir, "tray-dark.png"));
+        controls.OfType<PlaySlider>().Single().Value = 115;
+        Check("tray updates Studio size", model.set.size == 115 && Studio.Inside(studio).OfType<PlaySlider>()
+            .Any(x => AutomationProperties.GetName(x) == Lang.L("cursor.size") && x.Value == 115));
+        var yarn = Named(Lang.L("menu.yarnThrow"));
+        var power = controls.OfType<PlaySwitch>().First();
+        power.IsChecked = false; Click(power);
+        Check("tray power disables yarn", !model.set.enabled && !yarn.IsEnabled);
+        model.Toggle(true); overlay.HasYarn = true; wait(.35);
+        Check("tray follows hotkey and live yarn state", power.IsChecked == true && yarn.IsEnabled &&
+            AutomationProperties.GetName(yarn) == Lang.L("menu.yarnAway"));
+        var sound = controls.OfType<PlaySwitch>().Last();
+        model.SetSounds(true); bool synced = sound.IsChecked == true;
+        sound.IsChecked = false; Click(sound);
+        Check("tray sound syncs both ways", synced && !model.set.sounds);
+        Click(Named(Lang.L("menu.customize")));
+        Check("tray closes before opening Studio", !window.IsVisible && opened && !quit);
+
+        studio.Dress("parts"); model.Speak("en"); model.Select("marmalade");
+        var parts = new TrayPanel(model, overlay, () => { }, () => quit = true)
+            { ShowActivated = false, Left = -20000, Top = -20000 };
+        parts.Show(); wait(.25);
+        Studio.Snap((System.Windows.FrameworkElement)parts.Content, Path.Combine(dir, "tray-parts.png"));
+        parts.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, System.Windows.PresentationSource.FromVisual(parts),
+            Environment.TickCount, Key.Escape) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+        Check("Escape dismisses the tray without quitting", !parts.IsVisible && !quit);
+    }
+
     public static bool StudioTest(string dir, bool offscreen)
     {
         Directory.CreateDirectory(dir); Watch(Path.Combine(dir, "studio.txt"), 240);
@@ -358,6 +440,38 @@ static class SelfTest
         s.Show(); Exception bad = null; app.DispatcherUnhandledException += (o, e) => { bad = e.Exception; e.Handled = true; };
         void Wait(double secs) { var f = new DispatcherFrame(); var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(secs) }; t.Tick += (o, e) => { t.Stop(); f.Continue = false; }; t.Start(); Dispatcher.PushFrame(f); }
         Wait(1.5); s.Snap(Path.Combine(dir, "studio-style.png")); if (!offscreen) Shot(Path.Combine(dir, "studio-screen.png")); int steps = 0;
+        step = "Fluent workspace";
+        model.Speak("zh-Hans"); model.SetSounds(false); s.TestMove(Act.idle); s.OpenTab(0);
+        model.Select("bunny"); model.Duplicate(); Wait(.1);
+        var custom = model.Current.id;
+        // Like real button input, async dialogs need the WPF dispatcher synchronization context.
+        s.Dispatcher.BeginInvoke(new Action(s.TestDelete)); Wait(.4);
+        Check("Fluent delete confirmation opens", s.CurrentDialog != null);
+        s.Snap(Path.Combine(dir, "studio-confirm.png"));
+        s.Dispatcher.BeginInvoke(new Action(() => s.CurrentDialog?.Hide(Wpf.Ui.Controls.ContentDialogResult.None))); Wait(.5);
+        Check("cancel keeps the selected pet", s.CurrentDialog == null && model.custom.Any(x => x.id == custom));
+        s.Dispatcher.BeginInvoke(new Action(s.TestDelete)); Wait(.4);
+        s.Dispatcher.BeginInvoke(new Action(() => s.CurrentDialog?.Hide(Wpf.Ui.Controls.ContentDialogResult.Primary))); Wait(.5);
+        Check("confirm removes only the copied pet", model.custom.Count == 0 && s.CurrentDialog == null);
+        model.Select("bunny"); s.Dress("parts"); s.TestMove(Act.run); Wait(.5);
+        s.Snap(Path.Combine(dir, "studio-bunny.png"));
+        step = "frame rate pickers";
+        s.OpenTab(5); Wait(.2);
+        ComboBox Picker(string key) => Studio.Inside(s).OfType<ComboBox>().Single(x => (string)x.Tag == key);
+        var desktop = Picker("fps.desktop"); var preview = Picker("fps.preview");
+        Check("frame rate pickers show defaults", Equals(desktop.SelectedValue, 60) && Equals(preview.SelectedValue, 0));
+        desktop.SelectedValue = 144; preview.SelectedValue = 30; Wait(.3);
+        Check("frame rate pickers apply immediately", model.set.desktopFps == 144 && model.set.previewFps == 30);
+        s.Snap(Path.Combine(dir, "studio-fps.png"));
+        s.Dress("yarn"); Wait(.2);
+        Check("frame rates survive theme change", Equals(Picker("fps.desktop").SelectedValue, 144) && Equals(Picker("fps.preview").SelectedValue, 30));
+        Picker("fps.desktop").SelectedValue = 60; Picker("fps.preview").SelectedValue = 0;
+        Check("preview can return to matching the display", model.set.previewFps == 0 && model.set.desktopFps == 60);
+        s.Snap(Path.Combine(dir, "studio-fps-default.png"));
+        double width = s.Width, height = s.Height;
+        s.Width = s.MinWidth; s.Height = s.MinHeight; s.OpenTab(5); Wait(.4);
+        s.Snap(Path.Combine(dir, "studio-small.png"));
+        s.Width = width; s.Height = height; s.Dress("yarn"); model.Select("tuxedo"); s.OpenTab(0); s.TestMove(Act.idle);
         foreach (var now in s.ClickEverything()) { step = now; Wait(0.06); steps++; if (now == "cursor tab") { Wait(0.4); s.Snap(Path.Combine(dir, "studio-cursor.png")); } if (now == "style Emoji") { Wait(0.4); s.Snap(Path.Combine(dir, "studio-emoji.png")); } if (bad != null) { Check(now, false, bad); break; } }
         Check("every button works", bad == null, steps + " presses");
         foreach (var l in Lang.All)
@@ -391,6 +505,24 @@ static class SelfTest
         step = "own styles"; model.Select("fox"); model.Edit(x => x.fur = "3366FF"); model.Add(Style.Surprise()); Wait(0.6); s.Snap(Path.Combine(dir, "studio-own.png"));
         foreach (bool red in new[] { true, false }) { Model.Red = red; Still.AppIcon(Style.Builtins[1], 256).Save(Path.Combine(dir, red ? "icon-yarn.png" : "icon-parts.png")); }
         step = "every setting"; int pressed = 0; foreach (var look in new[] { "parts", "yarn" }) { s.Dress(look); for (int i = 0; i < 6; i++) { pressed += s.ClickForm(i); Wait(0.05); } } Check("every setting moves", pressed > 100 && bad == null, pressed + " " + bad); Check("the design is remembered", model.set.look == "yarn"); s.Snap(Path.Combine(dir, "studio-after.png")); Check("own styles appear", model.custom.Count == 2 && bad == null, bad);
+        step = "preview loop";
+        model.SetSounds(false);
+        foreach (Act move in Enum.GetValues<Act>())
+        {
+            if (move.Duration() is not float duration) continue;
+            s.TestMove(move);
+            bool looped = false;
+            for (int i = 0; i < (duration + 1) * 40 && !looped; i++)
+            {
+                var before = s.Preview; Wait(.05);
+                looped = s.Preview.move == move && s.Preview.time < before.time;
+            }
+            Check(move + " preview repeats without returning to idle", looped);
+        }
+        s.TestMove(Act.idle); Wait(.6);
+        Check("changing the preview ends the loop", s.Preview.move == Act.idle);
+        step = "tray";
+        TrayTests(s, model, dir, Wait);
         step = "closing"; s.Close(); Wait(0.2); Check("closes", bad == null, bad); File.WriteAllText(Path.Combine(dir, "studio.txt"), log.ToString()); return ok;
     }
 }

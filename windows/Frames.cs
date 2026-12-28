@@ -8,21 +8,40 @@ sealed class FrameClock
     double next;
     int rate;
 
-    public static int Rate(Follower f, bool quiet, bool fading)
+    public static ReadOnlySpan<int> Limits => [30, 60, 75, 90, 120, 144, 165, 180, 240];
+    public const int DefaultDesktop = 60;
+    public const int FollowDisplay = 0;
+
+    public static int Rate(Follower f, bool quiet, bool fading, int limit)
     {
-        if (fading || !quiet || f.anim.toyShow > 0.02f) return 60;
+        if (fading || !quiet || f.anim.toyShow > 0.02f) return limit;
         if (f.anim.act == Act.sleep && f.anim.t > 2) return 5;
         if (f.anim.act == Act.idle || f.anim.act == Act.sit && f.anim.t > 0.6f) return 15;
-        return 60;
+        return limit;
+    }
+
+    // WPF supplies the display cadence. Only skip callbacks when the user or
+    // the background policy requests a lower rate.
+    public bool PreviewDue(double now, bool foreground, Act move, int limit)
+    {
+        if (!foreground)
+        {
+            int background = move is Act.idle or Act.sit ? 30 : 60;
+            limit = limit == FollowDisplay ? background : Math.Min(background, limit);
+        }
+        if (limit != FollowDisplay) return Due(now, limit);
+        rate = 0;
+        return true;
     }
 
     public bool Due(double now, int fps)
     {
         if (fps == 0) { rate = 0; next = now; return false; }
         if (fps != rate) { rate = fps; next = now; }
-        if (now < next) return false;
+        if (now + .000001 < next) return false; // WPF rounds rendering timestamps to ticks.
         double period = 1.0 / fps;
-        next = Math.Max(next + period, now + period * 0.5);
+        // A late display callback must not shift every subsequent frame (e.g. 120 on 144 Hz).
+        next = (now - next >= period ? now : next) + period;
         return true;
     }
 
@@ -32,7 +51,7 @@ sealed class FrameClock
         double wake = rate == 0 ? now + 0.045 : Math.Min(next, now + 0.040);
         int ms = (int)Math.Ceiling((wake - elapsed) * 1000);
         if (ms <= 0) return;
-        if (rate == 60 || away) System.Threading.Thread.Sleep(ms);
+        if (rate >= 30 || away) System.Threading.Thread.Sleep(ms);
         else Native.MsgWaitForMultipleObjectsEx(0, IntPtr.Zero, (uint)ms, 0x0400, 4); // QS_RAWINPUT, MWMO_INPUTAVAILABLE
     }
 }

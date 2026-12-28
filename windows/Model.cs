@@ -56,6 +56,8 @@ sealed class Settings
     public string selected = "midnight", language = "", look = "yarn", toy = "yarn";       // no language follows the computer
     public bool enabled = true, hidePointer = true, showDot = true, hideTyping = true, naps = true, sounds = false;
     public double size = 72, opacity = 1, soundVolume = 0.5;
+    public volatile int desktopFps = FrameClock.DefaultDesktop; // read by the overlay thread
+    public int previewFps = FrameClock.FollowDisplay;
 }
 
 sealed class Model
@@ -77,6 +79,8 @@ sealed class Model
         string s = Path.Combine(Store.Folder, "settings.json"), l = Path.Combine(Store.Folder, "styles.json");
         try { if (File.Exists(s)) set = JsonSerializer.Deserialize<Settings>(File.ReadAllText(s), Store.Json) ?? set; } catch (Exception e) when (e is JsonException or InvalidOperationException or IOException or UnauthorizedAccessException) { }
         set.size = Math.Max(36, Math.Min(150, set.size)); set.opacity = Math.Max(0.3, Math.Min(1, set.opacity)); set.soundVolume = Math.Max(0.05, Math.Min(1, set.soundVolume));
+        if (!FrameClock.Limits.Contains(set.desktopFps)) set.desktopFps = FrameClock.DefaultDesktop;
+        if (set.previewFps != FrameClock.FollowDisplay && !FrameClock.Limits.Contains(set.previewFps)) set.previewFps = FrameClock.FollowDisplay;
         Lang.Use(set.language); Red = set.look != "parts";
         try { if (File.Exists(l)) custom.AddRange(JsonSerializer.Deserialize<JsonElement[]>(File.ReadAllText(l)).Select(Style.FromJson)); }
         catch (Exception e) when (!(e is OutOfMemoryException)) { custom.Clear(); try { File.Copy(l, Path.Combine(Store.Folder, "styles-unreadable-" + DateTime.Now.ToString("yyyyMMddHHmmss") + ".json")); } catch (IOException) { } }
@@ -109,6 +113,12 @@ sealed class Model
     public void Remove(Style s) { custom.RemoveAll(x => x.id == s.id); if (set.selected == s.id) set.selected = "midnight"; Touch(); }
     public void UsePicture(string file) { string n = NewId() + Path.GetExtension(file); File.Copy(file, Path.Combine(Store.Folder, n)); Edit(s => { s.animal = Animal.picture; s.imageFile = n; }); }
 
+    public event Action SizeChanged;
+    public void SetSize(double value)
+    {
+        if (set.size == value) return;
+        set.size = value; SaveSoon(); SizeChanged?.Invoke();
+    }
     public void Toggle(bool on) { if (set.enabled == on) return; set.enabled = on; SaveSoon(); Toggled?.Invoke(); }
     // Each unmute starts a fresh session. A queued sound from before mute must never resume.
     volatile CancellationTokenSource soundSession = new CancellationTokenSource();

@@ -84,16 +84,19 @@ static class Program
 /// The icon in the corner of the taskbar, its menu, and the shortcut.
 sealed class Tray : NativeWindow, IDisposable
 {
-    readonly Model model; readonly Overlay overlay; readonly System.Windows.Application app; readonly NotifyIcon icon; Studio studio; string drawn; IntPtr handle;
+    readonly Model model; readonly Overlay overlay; readonly System.Windows.Application app; readonly NotifyIcon icon; Studio studio; TrayPanel panel; string drawn; IntPtr handle;
 
     public Tray(Model m, Overlay o, System.Windows.Application a)
     {
         model = m; overlay = o; app = a; CreateHandle(new CreateParams());
         Native.RegisterHotKey(Handle, 1, 0x4000 | 1 | 2 | 4, 'C');       // Ctrl + Alt + Shift + C
-        icon = new NotifyIcon { Text = "TinyTails", ContextMenuStrip = new ContextMenuStrip { ImageScalingSize = new Size(28, 28) } };
-        icon.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) OpenStudio(); };
-        icon.ContextMenuStrip.Opening += (s, e) => { Fill(icon.ContextMenuStrip.Items); e.Cancel = false; };
-        Fill(icon.ContextMenuStrip.Items); Draw(); icon.Visible = true; model.Changed += Draw;
+        icon = new NotifyIcon { Text = "TinyTails" };
+        icon.MouseClick += (s, e) =>
+        {
+            if (e.Button == MouseButtons.Left) OpenStudio();
+            if (e.Button == MouseButtons.Right) TogglePanel();
+        };
+        Draw(); icon.Visible = true; model.Changed += Draw;
     }
     protected override void WndProc(ref Message m) { if (m.Msg == 0x312) model.Toggle(!model.set.enabled); base.WndProc(ref m); }
 
@@ -103,24 +106,20 @@ sealed class Tray : NativeWindow, IDisposable
         var s = model.Current; if (drawn == s.Key) return; drawn = s.Key;
         using (var b = Still.Head(s, Math.Max(16, SystemInformation.SmallIconSize.Width))) { var h = b.GetHicon(); icon.Icon = Icon.FromHandle(h); if (handle != IntPtr.Zero) Native.DestroyIcon(handle); handle = h; }
     }
-    void Fill(ToolStripItemCollection l)
+    void TogglePanel()
     {
-        void Add(string t, Action a, bool on = false, string keys = null, bool ok = true) => l.Add(new ToolStripMenuItem(t, null, (s, e) => a()) { Checked = on, ShortcutKeyDisplayString = keys, Enabled = ok });
-        l.Clear();
-        Add(Lang.L(model.set.enabled ? "menu.off" : "menu.on"), () => model.Toggle(!model.set.enabled), false, "Ctrl+Alt+Shift+C"); l.Add(new ToolStripSeparator());
-        var styles = new ToolStripMenuItem(Lang.L("menu.style")); ((ToolStripDropDownMenu)styles.DropDown).ImageScalingSize = new Size(28, 28);
-        foreach (var s in model.All) { string id = s.id; styles.DropDownItems.Add(new ToolStripMenuItem(s.Title.Replace("&", "&&"), Studio.ThumbPicture(s, 56), (o, e) => model.Select(id)) { Checked = id == model.Current.id }); }
-        l.Add(styles);
-        Add(Lang.L(overlay.HasYarn ? "menu.yarnAway" : "menu.yarnThrow"), overlay.ToggleYarn, ok: model.set.enabled);
-        Add(Lang.L("menu.sounds"), () => { model.SetSounds(!model.set.sounds); model.Sound(Act.meow); }, model.set.sounds); l.Add(new ToolStripSeparator());
-        if (model.set.enabled && overlay.Stats is string stats) l.Add(new ToolStripMenuItem(stats) { Enabled = false });
-        Add(Lang.L("menu.customize"), OpenStudio); Add(Lang.L("menu.quit"), app.Shutdown);
+        if (panel != null) { panel.Close(); return; }
+        if (!Native.GetCursorPos(out var at)) return;
+        panel = new TrayPanel(model, overlay, OpenStudio, app.Shutdown);
+        panel.Closed += (o, e) => panel = null;
+        panel.Open(at);
     }
     public void OpenStudio()
     {
+        panel?.Close();
         if (studio == null) { studio = new Studio(model); studio.Closed += (o, e) => studio = null; System.Windows.Forms.Integration.ElementHost.EnableModelessKeyboardInterop(studio); }
         if (studio.WindowState == System.Windows.WindowState.Minimized) studio.WindowState = System.Windows.WindowState.Normal;
         studio.Show(); studio.Activate();
     }
-    public void Dispose() { Native.UnregisterHotKey(Handle, 1); icon.Visible = false; icon.Dispose(); DestroyHandle(); }
+    public void Dispose() { panel?.Close(); model.Changed -= Draw; Native.UnregisterHotKey(Handle, 1); icon.Visible = false; icon.Dispose(); DestroyHandle(); }
 }

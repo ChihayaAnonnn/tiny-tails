@@ -7,6 +7,7 @@ using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 /// One language file: Languages/*.json inside the app, or one somebody added themselves. It only ever holds text.
 sealed class Language
@@ -55,11 +56,24 @@ sealed class Language
 static class Lang
 {
     public static readonly string Folder = Path.Combine(Store.Folder, "Languages");
+    // Merge Windows-only labels before validating translations and exporting templates.
+    static readonly JsonNode WindowsStrings = ReadStrings("WindowsStrings.json");
     public static readonly Language English = new Language(Shipped("en"), "en");
     public static List<Language> All { get; private set; } = Load();
     static volatile Language now = English; public static Language Now => now;       // the cat's thread reads this too
 
-    static string Shipped(string id) { using (var r = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("lang." + id + ".json"), Encoding.UTF8)) return r.ReadToEnd(); }
+    static JsonNode ReadStrings(string name)
+    {
+        using var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream(name);
+        return JsonNode.Parse(resource);
+    }
+    static string Shipped(string id)
+    {
+        var language = ReadStrings("lang." + id + ".json");
+        if (WindowsStrings[id] is JsonObject extra)
+            foreach (var pair in extra) language["texts"][pair.Key] = pair.Value.GetValue<string>();
+        return language.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+    }
     static List<Language> Load()
     {
         var l = Assembly.GetExecutingAssembly().GetManifestResourceNames().Where(n => n.StartsWith("lang.") && n != "lang.en.json").Select(n => n.Substring(5, n.Length - 10)).Select(n => new Language(Shipped(n), n, null, English.texts)).ToList();

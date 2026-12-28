@@ -165,7 +165,7 @@ sealed class Overlay
                 power.Step(dt, style, follower, alpha);
                 bool quiet = power.Empty && follower.idle > 1.5 && M.hypot(follower.pos.x - was.x, follower.pos.y - was.y) < 0.05 && !yarn.Moving;
                 bool hidden = fade <= 0.01 && script == null;
-                int fps = hidden ? 0 : FrameClock.Rate(follower, quiet, fade < 0.99 || typing || away);
+                int fps = hidden ? 0 : FrameClock.Rate(follower, quiet, fade < 0.99 || typing || away, model.set.desktopFps);
                 if (script != null || pacer.Due(now, fps))
                 {
                     long started = System.Diagnostics.Stopwatch.GetTimestamp();
