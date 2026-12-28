@@ -128,6 +128,20 @@ static class SelfTest
     public static bool Logic(string path)
     {
         ProfileTests();
+        var heroes = Style.Builtins.Where(s => s.hero != Power.none).ToArray();
+        Check("six heroes and twelve original styles", heroes.Length == 6 && Style.Builtins.Length == 18 && heroes.Select(s => s.hero).Distinct().Count() == 6);
+        Check("hero styles round trip", heroes.All(s => Style.FromJson(JsonSerializer.SerializeToElement(s.ToJson())).Key == s.Key));
+        Check("old styles omit hero", !Style.Builtins[0].ToJson().ContainsKey("hero") && Style.FromJson(JsonSerializer.SerializeToElement(new { pattern = 2 })).hero == Power.none);
+        var savedHero = Style.FromJson(JsonSerializer.SerializeToElement(new { hero = "ice", accessory = "cape", pattern = 6 }));
+        Check("Mac hero fields", savedHero.hero == Power.ice && savedHero.pattern == Pattern.suit && savedHero.accessory == Accessory.cape && (int)Pattern.hood == 7);
+        foreach (var hero in heroes)
+        {
+            var a = new Animator { bunny = hero.animal == Animal.bunny };
+            a.play(Act.run); a.seek(.16f);
+            var rig = Rig.Build(a.pose, hero, a.heading, a.eyes, -1, a.time, wind: a.wind);
+            Check(hero.name + " cape fits shader", rig.prims.Count <= 100 && rig.prims.Count(p => p.info.x == (int)Part.acc) == 19 && a.wind == 1);
+            if (a.bunny) Check("Frostbun uses articulated rabbit legs and ears", rig.bones[2].Length == 5 && rig.bones[6].Length == 4);
+        }
         FrameTests();
         RabbitTests();
         var f = Fresh(); Check("settles to idle", f.anim.act == Act.idle, f.anim.act);
@@ -200,7 +214,7 @@ static class SelfTest
         a1.Save(); var b1 = new Model(); Check("settings and styles survive a restart", b1.custom.Count == 1 && b1.Current.Key == a1.Current.Key && !b1.set.sounds && b1.set.soundVolume == 0.3); b1.Remove(b1.Current); Check("delete falls back to Midnight", b1.custom.Count == 0 && b1.Current.id == "midnight"); b1.Save();
         var en = Lang.English.texts; var ids = Lang.All.Where(l => l.file == null).Select(l => l.id).ToArray(); Check("ships five languages", new[] { "en", "zh-Hans", "fr", "ja", "es" }.All(ids.Contains), string.Join(" ", ids));
         foreach (var l in Lang.All.Where(l => l.file == null && l.id != "en")) { var gone = en.Keys.Where(k => Language.Base(k) == k && !l.texts.ContainsKey(k)).ToArray(); Check(l.code + " is complete", gone.Length == 0, string.Join(" ", gone)); }
-        var need = Enum.GetNames(typeof(Act)).Select(x => "move." + x).Concat(Enum.GetNames(typeof(Plaything)).Select(x => "toy." + x)).Concat(Enum.GetNames(typeof(Animal)).Select(x => "animal." + x)).Concat(Enum.GetNames(typeof(Pattern)).Select(x => "pattern." + x)).Concat(Enum.GetNames(typeof(Accessory)).Select(x => "wear." + x)).Concat(Style.Builtins.Select(x => "style." + x.id)).Where(k => !en.ContainsKey(k)).ToArray(); Check("every move and style has a text", need.Length == 0, string.Join(" ", need));
+        var need = Enum.GetNames(typeof(Act)).Select(x => "move." + x).Concat(Enum.GetNames(typeof(Plaything)).Select(x => "toy." + x)).Concat(Enum.GetNames(typeof(Animal)).Select(x => "animal." + x)).Concat(Enum.GetNames(typeof(Pattern)).Select(x => "pattern." + x)).Concat(Enum.GetNames(typeof(Accessory)).Select(x => "wear." + x)).Concat(Enum.GetNames<Power>().Select(x => "power." + x)).Concat(Style.Builtins.Select(x => "style." + x.id)).Where(k => !en.ContainsKey(k)).ToArray(); Check("every move and style has a text", need.Length == 0, string.Join(" ", need));
         foreach (var id in ids)
         {
             Lang.Use(id);

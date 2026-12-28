@@ -73,6 +73,7 @@ sealed class Animator
     Pose motion;                    // how fast every joint is moving
     public float turnRate, push;    // set by the follower: turning speed, and speeding up (+) or braking (-)
     public float heading = -2.3f;   // ground angle; 0 = right, -pi/2 = towards the viewer
+    public float wind;  // 0 hangs down, 1 streams behind the shoulders
     public float phase;             // walk cycle
     public float gait = 1.3f;       // cycles per second, set by the follower
     public bool held;               // button still down: keep the paw on the ground
@@ -98,11 +99,14 @@ sealed class Animator
         if (a == Act.roll) rollAngle = 0;
         if (a == Act.play) toy = toys.Pick();
     }
-    public void seek(float x) { t = x; toyTime = x; toyShow = act == Act.play ? 1 : 0; time = x; phase = x * gait; rollAngle = x * rollSpeed; pose = target(); motion = default; }
+    public void seek(float x) { t = x; toyTime = x; toyShow = act == Act.play ? 1 : 0; time = x; phase = x * gait; rollAngle = x * rollSpeed; wind = WindTarget; pose = target(); motion = default; }
+
+    float WindTarget => act switch { Act.run => 1, Act.walk or Act.drag => .45f, Act.fall => .7f, _ => 0 };
 
     public void step(float dt)
     {
         time += dt;
+        wind += (WindTarget - wind) * (1 - MathF.Exp(-7 * dt));
         // While the button is held, freeze the tap at the moment of contact.
         if (held && (act == Act.leftPaw || act == Act.rightPaw || act == Act.bothPaws) && t > 0.16f) t = 0.16f; else t += dt;
         if (act.Duration() is float d && t > d) t = d;
