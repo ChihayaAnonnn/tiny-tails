@@ -477,6 +477,59 @@ static class SelfTest
         }) { IsBackground = true }.Start();
     }
 
+    static void ColourTests(Studio studio, Model model, string dir, Action<double> wait)
+    {
+        var pet = model.Current;
+        string name = Lang.L("edit.mainColour") + ": " + Lang.L("edit.anyColour");
+        ColourPicker Open()
+        {
+            studio.Dispatcher.BeginInvoke(new Action(() => studio.TestTile(name)));
+            wait(.45);
+            return (ColourPicker)studio.CurrentDialog.Content;
+        }
+        void Close(Wpf.Ui.Controls.ContentDialogResult result)
+        {
+            studio.Dispatcher.BeginInvoke(new Action(() => studio.CurrentDialog.Hide(result)));
+            wait(.4);
+        }
+        Wpf.Ui.Controls.TextBox Field(ColourPicker p, string key) => Studio.Inside(p).OfType<Wpf.Ui.Controls.TextBox>()
+            .Single(x => AutomationProperties.GetName(x) == key);
+        var first = Open();
+        var hex = Field(first, "HEX");
+        hex.Text = "#GG";
+        Check("invalid hex blocks apply", !studio.CurrentDialog.IsPrimaryButtonEnabled);
+        hex.Text = "#00ff00";
+        var hue = Studio.Inside(first).OfType<Slider>().Single();
+        Check("hex updates HSV and RGB", hue.Value == 120 && Field(first, "G").Text == "255");
+        hue.Value = 240;
+        Check("hue changes blue without mutating pet", first.Hex == "0000FF" && model.Current == pet);
+        Field(first, "R").Text = "256";
+        Check("out of range RGB blocks apply", !studio.CurrentDialog.IsPrimaryButtonEnabled);
+        Field(first, "R").Text = "64";
+        Check("RGB updates hex", hex.Text == "#4000FF" && studio.CurrentDialog.IsPrimaryButtonEnabled);
+        Close(Wpf.Ui.Controls.ContentDialogResult.None);
+        Check("cancel leaves no custom pet or recent colour", model.Current == pet && model.custom.Count == 0 &&
+            model.set.recentColours.Length == 0);
+        var second = Open();
+        Field(second, "HEX").Text = "#38a5b4";
+        Close(Wpf.Ui.Controls.ContentDialogResult.Primary);
+        Check("apply makes exactly one copy", model.custom.Count == 1 && model.Current.fur == "38A5B4" && pet.fur != "38A5B4");
+        model.Save();
+        Check("recent colour survives restart", new Model().set.recentColours.SequenceEqual(new[] { "38A5B4" }));
+        var third = Open();
+        Field(third, "HEX").Text = "E35D75";
+        wait(.25);
+        studio.Snap(Path.Combine(dir, "studio-colour.png"));
+        var swatch = Studio.Inside(third).OfType<Button>().Single(x => AutomationProperties.GetName(x) == "#38A5B4");
+        Check("recent swatch and HSV field are visible", swatch.Content is Border { ActualWidth: >= 20, ActualHeight: >= 20 } &&
+            Studio.Inside(third).OfType<Grid>().Any(x => x.Focusable && x.ActualWidth >= 180));
+        swatch.RaiseEvent(new System.Windows.RoutedEventArgs(ButtonBase.ClickEvent));
+        Check("recent swatch restores colour", third.Hex == "38A5B4");
+        Close(Wpf.Ui.Controls.ContentDialogResult.Primary);
+        Check("reapplying a colour does not duplicate history", model.set.recentColours.Length == 1);
+        model.Remove(model.Current);
+    }
+
     static void TrayTests(Studio studio, Model model, string dir, Action<double> wait)
     {
         var area = new Native.RECT { l = -1920, t = -200, r = 0, b = 840 };
@@ -502,6 +555,12 @@ static class SelfTest
         Check("tray selects custom pets", model.Current.id == model.custom.Last().id);
         Click(buttons.First(x => (string)x.Tag == "midnight")); wait(.2);
         Check("tray selects built-in pets", model.Current.id == "midnight");
+        var pets = Studio.Inside(studio).OfType<Wpf.Ui.Controls.ListView>().Single();
+        Check("tray selection updates the Fluent gallery", Equals(pets.SelectedValue, "midnight"));
+        pets.SelectedValue = "marmalade";
+        Check("gallery updates tray selection", model.Current.id == "marmalade" &&
+            buttons.Any(x => Equals(x.Tag, "marmalade") && AutomationProperties.GetItemStatus(x) == Lang.L("state.on")));
+        model.Select("midnight");
         Studio.Snap(root, Path.Combine(dir, "tray-dark.png"));
         controls.OfType<PlaySlider>().Single().Value = 115;
         Check("tray updates Studio size", model.set.size == 115 && Studio.Inside(studio).OfType<PlaySlider>()
@@ -513,7 +572,9 @@ static class SelfTest
         model.Toggle(true); overlay.HasYarn = true; wait(.35);
         Check("tray follows hotkey and live yarn state", power.IsChecked == true && yarn.IsEnabled &&
             AutomationProperties.GetName(yarn) == Lang.L("menu.yarnAway"));
-        var sound = controls.OfType<PlaySwitch>().Last();
+        var sound = controls.OfType<Wpf.Ui.Controls.ToggleSwitch>().Single();
+        Check("shared Fluent buttons and pet controls", yarn is Wpf.Ui.Controls.Button &&
+            controls.OfType<PlaySwitch>().Count() == 1 && Studio.Inside(studio).OfType<Wpf.Ui.Controls.ToggleSwitch>().Count() >= 6);
         model.SetSounds(true); bool synced = sound.IsChecked == true;
         sound.IsChecked = false; Click(sound);
         Check("tray sound syncs both ways", synced && !model.set.sounds);
@@ -524,6 +585,8 @@ static class SelfTest
         var parts = new TrayPanel(model, overlay, () => { }, () => quit = true)
             { ShowActivated = false, Left = -20000, Top = -20000 };
         parts.Show(); wait(.25);
+        Check("parts theme reaches new tray panels", Theme.Accent == Toy.B("E5B437") &&
+            Studio.Inside(parts).OfType<Wpf.Ui.Controls.Button>().Any(button => button.Background == Theme.Accent));
         Studio.Snap((System.Windows.FrameworkElement)parts.Content, Path.Combine(dir, "tray-parts.png"));
         parts.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, System.Windows.PresentationSource.FromVisual(parts),
             Environment.TickCount, Key.Escape) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
@@ -534,6 +597,7 @@ static class SelfTest
     {
         Directory.CreateDirectory(dir); Watch(Path.Combine(dir, "studio.txt"), 240);
         var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown }; var model = new Model(); model.set.sounds = false; model.Select("tuxedo");
+        Theme.Install(app);
         var s = new Studio(model);
         Check("window title is TinyTails", s.Title == "TinyTails");
         if (offscreen)
@@ -559,17 +623,39 @@ static class SelfTest
         s.Dispatcher.BeginInvoke(new Action(s.TestDelete)); Wait(.4);
         s.Dispatcher.BeginInvoke(new Action(() => s.CurrentDialog?.Hide(Wpf.Ui.Controls.ContentDialogResult.Primary))); Wait(.5);
         Check("confirm removes only the copied pet", model.custom.Count == 0 && s.CurrentDialog == null);
+        step = "colour picker";
+        model.Select("bunny");
+        ColourTests(s, model, dir, Wait);
         model.Select("bunny"); s.Dress("parts"); s.TestMove(Act.run); Wait(.5);
         s.Snap(Path.Combine(dir, "studio-bunny.png"));
         step = "frame rate pickers";
         s.OpenTab(5); Wait(.2);
         ComboBox Picker(string key) => Studio.Inside(s).OfType<ComboBox>().Single(x => (string)x.Tag == key);
+        var editor = Studio.Inside(s).ToList();
+        var opacity = editor.OfType<Slider>().Single(x => AutomationProperties.GetName(x) == Lang.L("cursor.opacity"));
+        var volume = editor.OfType<Slider>().Single(x => AutomationProperties.GetName(x) == Lang.L("cursor.volume"));
+        var switches = editor.OfType<Wpf.Ui.Controls.ToggleSwitch>().ToList();
+        var arrow = switches.Single(x => AutomationProperties.GetName(x) == Lang.L("cursor.hideArrow"));
+        var dot = switches.Single(x => AutomationProperties.GetName(x) == Lang.L("cursor.dot"));
+        var row = editor.OfType<Wpf.Ui.Controls.CardControl>().Single(x => x.Content == arrow);
+        void Press(ButtonBase b) => b.RaiseEvent(new System.Windows.RoutedEventArgs(ButtonBase.ClickEvent));
+        Press(row);
+        Check("setting label toggles once and disables the dependent control", !model.set.hidePointer && !dot.IsEnabled);
+        arrow.IsChecked = true;
+        Press(arrow);
+        Check("nested Fluent switch does not toggle twice", model.set.hidePointer && dot.IsEnabled);
+        opacity.Value = .75;
+        Check("standard sliders follow settings and mute status", opacity is not PlaySlider && model.set.opacity == .75 &&
+            volume is not PlaySlider && !volume.IsEnabled);
+        opacity.Value = 1;
         var desktop = Picker("fps.desktop"); var preview = Picker("fps.preview");
         Check("frame rate pickers show defaults", Equals(desktop.SelectedValue, 60) && Equals(preview.SelectedValue, 0));
         desktop.SelectedValue = 144; preview.SelectedValue = 30; Wait(.3);
         Check("frame rate pickers apply immediately", model.set.desktopFps == 144 && model.set.previewFps == 30);
         s.Snap(Path.Combine(dir, "studio-fps.png"));
         s.Dress("yarn"); Wait(.2);
+        Check("global accent follows Studio theme", app.Resources["PetAccent"] == Toy.B("C23A54") &&
+            app.Resources["ToggleSwitchFillOn"] == app.Resources["PetAccent"]);
         Check("frame rates survive theme change", Equals(Picker("fps.desktop").SelectedValue, 144) && Equals(Picker("fps.preview").SelectedValue, 30));
         Picker("fps.desktop").SelectedValue = 60; Picker("fps.preview").SelectedValue = 0;
         Check("preview can return to matching the display", model.set.previewFps == 0 && model.set.desktopFps == 60);

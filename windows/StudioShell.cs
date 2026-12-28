@@ -1,4 +1,5 @@
 using System;
+using static Theme;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -17,6 +18,7 @@ sealed partial class Studio
     readonly TextBlock count = new() { Foreground = Soft, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
     readonly StudioScene scene = new();
     readonly UI.ContentDialogHost dialogs = new();
+    readonly UI.SnackbarPresenter notices = new() { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(Inset) };
     const float StageHeight = 400, CropTop = 45, StageVisible = 344;
     readonly Border stage = new() { Width = 436, Height = StageVisible, IsHitTestVisible = false };
     readonly Viewbox previewScale = new() { MaxHeight = 540, Margin = new Thickness(0, 76, 0, 34) };
@@ -24,20 +26,9 @@ sealed partial class Studio
     static ScrollViewer Scroller() => new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto, PanningMode = PanningMode.VerticalOnly };
     static StackPanel Line() => new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-    static Border SurfaceCard(UIElement child) => new() { Child = child, Background = Brushes.White,
-        CornerRadius = new CornerRadius(16), BorderBrush = Edge, BorderThickness = new Thickness(1) };
     static void DockAt(DockPanel parent, UIElement item, Dock edge)
     {
         DockPanel.SetDock(item, edge); parent.Children.Add(item);
-    }
-    static UI.SymbolIcon IconOf(Symbol symbol, double size) => new(symbol, size) { VerticalAlignment = VerticalAlignment.Center };
-    static UI.Button ControlButton(object content, Action click)
-    {
-        var button = new UI.Button { HorizontalAlignment = HorizontalAlignment.Stretch, Content = content, Cursor = Cursors.Hand, CornerRadius = new CornerRadius(9),
-            FontSize = 13, Foreground = Dark, Background = Brushes.White, BorderBrush = Edge, Padding = new Thickness(10, 5, 10, 5),
-            MouseOverBackground = Toy.B("EDEEF4"), MouseOverBorderBrush = Toy.B("D8DAE5") };
-        button.Click += (_, _) => click();
-        return button;
     }
     UI.Button Tool(string key, Symbol symbol, Action click)
     {
@@ -49,16 +40,16 @@ sealed partial class Studio
     void SelectTile(Border tile, TextBlock caption, bool selected)
     {
         tile.BorderThickness = new Thickness(1.5);
-        tile.Background = selected ? TintFill : Tile;
-        tile.BorderBrush = selected ? Gold : Brushes.Transparent;
+        tile.Background = selected ? Theme.Tint : PageBrush;
+        tile.BorderBrush = selected ? Accent : Brushes.Transparent;
         caption.Foreground = selected ? Strong : Dark;
     }
     void Highlight(Button button, bool chosen)
     {
-        button.Background = chosen ? TintFill : Tile;
+        button.Background = chosen ? Theme.Tint : PageBrush;
         button.FontWeight = chosen ? FontWeights.SemiBold : FontWeights.Normal;
         button.Foreground = chosen ? Strong : Dark;
-        button.BorderBrush = chosen ? Gold : Brushes.Transparent;
+        button.BorderBrush = chosen ? Accent : Brushes.Transparent;
         AutomationProperties.SetItemStatus(button, chosen ? L("state.on") : "");
     }
     void Colours()
@@ -70,7 +61,7 @@ sealed partial class Studio
 
     DockPanel Layout()
     {
-        var root = new DockPanel { Background = Page };
+        var root = new DockPanel { Background = PageBrush };
         DockAt(root, Header(), Dock.Top);
         var body = new DockPanel { Width = 1100, Height = 680 };
         var library = SurfaceCard(Library());
@@ -80,7 +71,7 @@ sealed partial class Studio
         body.Children.Add(PreviewPane());
         // Below the minimum useful column widths, scale the whole workspace as a unit.
         var fit = new Viewbox { StretchDirection = StretchDirection.DownOnly, Child = body };
-        var space = new Grid { Margin = new Thickness(16, 4, 16, 16) };
+        var space = new Grid { Margin = new Thickness(Inset, 4, Inset, Inset) };
         space.Children.Add(fit);
         space.SizeChanged += (_, _) =>
         {
@@ -90,7 +81,9 @@ sealed partial class Studio
             editor.Width = Math.Clamp(body.Width * .335, 344, 434);
         };
         var workspace = new Grid();
-        workspace.Children.Add(space); workspace.Children.Add(dialogs);
+        workspace.Children.Add(space);
+        workspace.Children.Add(notices);
+        workspace.Children.Add(dialogs);
         root.Children.Add(workspace);
         return root;
     }
@@ -108,11 +101,14 @@ sealed partial class Studio
             var b = Bare(new Border { Width = 36, Height = 28, CornerRadius = new CornerRadius(8),
                 Child = k == "yarn" ? new Pic(22, 22, (g, _) => Toy.Ball(g, 11, 11, 10, "C23A54", 0))
                     : new Pic(24, 24, (g, _) => Toy.Bit(g, "ears", 24, .8, model.Current)) },
-                () => { model.Dress(k); form = ""; Refresh(); });
+                () => { model.Dress(k); Theme.ApplyAccent(); form = ""; Refresh(); });
             b.Tag = k; looks.Add(b); pair.Children.Add(b); words.Add(() => b.ToolTip = L("look.title") + ": " + L("look." + k));
         }
         tools.Children.Add(new Border { CornerRadius = new CornerRadius(10), Background = Toy.B("E6E8EF"), Padding = new Thickness(3), Child = pair });
-        globe.Margin = new Thickness(20, 0, 18, 0); tools.Children.Add(globe);
+        var language = new Grid { Margin = new Thickness(20, 0, 18, 0) };
+        language.Children.Add(globe);
+        language.Children.Add(talk);
+        tools.Children.Add(language);
         tools.Children.Add(new Border { Width = 1, Height = 20, Background = Toy.B("D8DBE5"), Margin = new Thickness(0, 0, 16, 0) });
         tools.Children.Add(power); tools.Margin = new Thickness(0, 0, 18, 0);
         WindowChrome.SetIsHitTestVisibleInChrome(tools, true);
@@ -137,30 +133,21 @@ sealed partial class Studio
         words.Add(() => name.Text = L("gallery.title"));
         head.Children.Add(name); head.Children.Add(count); DockAt(list, head, Dock.Top);
         var random = Tool("gallery.surprise", Symbol.ArrowShuffle24, () => model.Add(Skin.Surprise()));
-        random.Margin = new Thickness(2, 10, 2, 0); random.Height = 36;
+        random.Margin = new Thickness(2, 10, 2, 0); random.Height = ButtonHeight;
         DockAt(list, random, Dock.Bottom);
-        shelf.Content = gallery; list.Children.Add(shelf);
+        gallery.ItemTemplate = (DataTemplate)FindResource("PetRow");
+        gallery.ItemContainerStyle = (System.Windows.Style)FindResource("PetItem");
+        ScrollViewer.SetHorizontalScrollBarVisibility(gallery, ScrollBarVisibility.Disabled);
+        ScrollViewer.SetVerticalScrollBarVisibility(gallery, ScrollBarVisibility.Auto);
+        gallery.SelectionChanged += (_, _) =>
+        {
+            if (gallery.SelectedItem is PetItem pet && pet.Id != model.Current.id) model.Select(pet.Id);
+        };
+        list.Children.Add(gallery);
         return list;
     }
 
-    Button PetRow(Skin pet, bool chosen)
-    {
-        var row = new DockPanel();
-        var marker = new Border { Width = 3, Height = 24, CornerRadius = new CornerRadius(2),
-            Background = chosen ? Gold : Brushes.Transparent };
-        row.Children.Add(marker);
-        row.Children.Add(new Image { Source = Thumb(pet), Width = 46, Height = 46, Margin = new Thickness(6, 0, 7, 0) });
-        row.Children.Add(new TextBlock { Text = pet.Title, FontSize = 13.5, TextTrimming = TextTrimming.CharacterEllipsis,
-            VerticalAlignment = VerticalAlignment.Center, FontWeight = chosen ? FontWeights.SemiBold : FontWeights.Normal });
-        var b = ControlButton(row, () => model.Select(pet.id));
-        b.ToolTip = pet.Title; b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-        b.Margin = new Thickness(0, 0, 12, 3); b.Padding = new Thickness(0, 3, 4, 3);
-        b.BorderThickness = new Thickness(0); b.Background = chosen ? TintFill : Brushes.Transparent;
-        b.Foreground = chosen ? Strong : Dark;
-        AutomationProperties.SetName(b, pet.Title);
-        if (chosen) AutomationProperties.SetItemStatus(b, L("state.on"));
-        return b;
-    }
+    sealed record PetItem(string Id, string Title, ImageSource Portrait);
 
     DockPanel Inspector()
     {

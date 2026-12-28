@@ -1,13 +1,13 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
-using System.Drawing;
+using System.Windows.Interop;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 using System.Windows.Threading;
+using TrayIcon = Wpf.Ui.Tray.Controls.NotifyIcon;
 
 static class Program
 {
@@ -54,14 +54,16 @@ static class Program
             var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
             var model = new Model();
             var overlay = new Overlay(model, diagnostics: args.Contains("--frame-trace"));
+            Theme.Install(app);
             tray = new Tray(model, overlay, app);
             model.Toggled += () => { if (model.set.enabled) overlay.Start(); else overlay.Stop(); };
             if (model.set.enabled) overlay.Start();
             if (!args.Contains("--background")) tray.OpenStudio();
             app.SessionEnding += (o, e) => { overlay.Stop(); model.Save(); };
             var wait = ThreadPool.RegisterWaitForSingleObject(show, (o, t) => app.Dispatcher.BeginInvoke(new Action(tray.OpenStudio)), null, -1, false);
+            app.Exit += (_, _) => tray.Dispose();
             app.Run();
-            wait.Unregister(null); overlay.Stop(); model.Save(); tray.Dispose(); return 0;
+            wait.Unregister(null); overlay.Stop(); model.Save(); return 0;
         }
     }
 
@@ -84,30 +86,112 @@ static class Program
 }
 
 /// The icon in the corner of the taskbar, its menu, and the shortcut.
-sealed class Tray : NativeWindow, IDisposable
+sealed class Tray : IDisposable
 {
-    readonly Model model; readonly Overlay overlay; readonly System.Windows.Application app; readonly NotifyIcon icon; Studio studio; TrayPanel panel; string drawn; IntPtr handle;
+    readonly Model model;
+    readonly Overlay overlay;
+    readonly System.Windows.Application app;
+    readonly System.Windows.Window host;
+    readonly HwndSource messages;
+    readonly TrayIcon icon;
+    readonly DispatcherTimer update = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    Studio studio;
+    TrayPanel panel;
+    string drawn;
+    readonly uint taskbarCreated = RegisterWindowMessage("TaskbarCreated");
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern uint RegisterWindowMessage(string name);
 
     public Tray(Model m, Overlay o, System.Windows.Application a)
     {
-        model = m; overlay = o; app = a; CreateHandle(new CreateParams());
-        Native.RegisterHotKey(Handle, 1, 0x4000 | 1 | 2 | 4, 'C');       // Ctrl + Alt + Shift + C
-        icon = new NotifyIcon { Text = "TinyTails" };
-        icon.MouseClick += (s, e) =>
+        model = m; overlay = o; app = a;
+        // WPF-UI.Tray attaches to Application.MainWindow. Keep its lifetime independent
+        // of Studio, including --background startup and closing the last visible window.
+        icon = new TrayIcon { TooltipText = "TinyTails", FocusOnLeftClick = false, MenuOnRightClick = false };
+        icon.LeftClick += (_, _) => OpenStudio();
+        icon.RightClick += (_, _) => TogglePanel();
+        Draw();
+        host = new System.Windows.Window
         {
-            if (e.Button == MouseButtons.Left) OpenStudio();
-            if (e.Button == MouseButtons.Right) TogglePanel();
+            ShowActivated = false, ShowInTaskbar = false, WindowStyle = System.Windows.WindowStyle.None,
+            ResizeMode = System.Windows.ResizeMode.NoResize, Width = 1, Height = 1, Opacity = 0,
+            WindowStartupLocation = System.Windows.WindowStartupLocation.Manual, Left = -20000, Top = -20000,
+            Content = icon
         };
-        Draw(); icon.Visible = true; model.Changed += Draw;
+        app.MainWindow = host;
+        host.Show();
+        messages = (HwndSource)System.Windows.PresentationSource.FromVisual(host);
+        messages.AddHook(Message);
+        Native.RegisterHotKey(messages.Handle, 1, 0x4000 | 1 | 2 | 4, 'C');
+        update.Tick += (_, _) => { update.Stop(); Draw(); };
+        model.Changed += Schedule;
     }
-    protected override void WndProc(ref Message m) { if (m.Msg == 0x312) model.Toggle(!model.set.enabled); base.WndProc(ref m); }
 
-    /// The icon follows the chosen style.
+    IntPtr Message(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == 0x312 && wParam == 1) { model.Toggle(!model.set.enabled); handled = true; }
+        if (taskbarCreated != 0 && msg == taskbarCreated)
+        {
+            icon.Register();
+            Draw();
+        }
+        return IntPtr.Zero;
+    }
+
+    void Schedule()
+    {
+        update.Stop();
+        if (drawn != model.Current.Key) update.Start();
+    }
+
     void Draw()
     {
-        var s = model.Current; if (drawn == s.Key) return; drawn = s.Key;
-        using (var b = Still.Head(s, Math.Max(16, SystemInformation.SmallIconSize.Width))) { var h = b.GetHicon(); icon.Icon = Icon.FromHandle(h); if (handle != IntPtr.Zero) Native.DestroyIcon(handle); handle = h; }
+        var s = model.Current;
+        drawn = s.Key;
+        int size = Math.Max(16, Native.GetSystemMetrics(49));
+        if (!icon.IsRegistered)
+        {
+            icon.Icon = Studio.Source(Still.Head(s, size));
+            return;
+        }
+
+        // WPF-UI.Tray 4.3 creates a new HICON on each Icon change without freeing
+        // the previous handle. Keep registration and clicks in WPF-UI, but own
+        // the transient image during live edits. The shell copies it synchronously.
+        using var bitmap = Still.Head(s, size);
+        var handle = bitmap.GetHicon();
+        try
+        {
+            foreach (var source in System.Windows.PresentationSource.CurrentSources.OfType<HwndSource>())
+            {
+                if (!source.CheckAccess() || source.IsDisposed || GetWindow(source.Handle, 4 /* GW_OWNER */) != messages.Handle) continue;
+                var data = new IconUpdate { size = Marshal.SizeOf<IconUpdate>(), window = source.Handle,
+                    id = icon.Id, flags = 2 /* NIF_ICON */, image = handle };
+                if (Shell_NotifyIcon(1 /* NIM_MODIFY */, ref data)) return;
+            }
+        }
+        finally { Native.DestroyIcon(handle); }
+        // If a future version changes its callback window, use its public API.
+        icon.Icon = Studio.Source(new System.Drawing.Bitmap(bitmap));
     }
+
+    // NOTIFYICONDATAW V1 ends with the 64-character tooltip.
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct IconUpdate
+    {
+        public int size;
+        public IntPtr window;
+        public int id, flags, callback;
+        public IntPtr image;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string tip;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    static extern bool Shell_NotifyIcon(int message, ref IconUpdate data);
+    [DllImport("user32.dll")]
+    static extern IntPtr GetWindow(IntPtr hwnd, int relation);
+
     void TogglePanel()
     {
         if (panel != null) { panel.Close(); return; }
@@ -119,9 +203,20 @@ sealed class Tray : NativeWindow, IDisposable
     public void OpenStudio()
     {
         panel?.Close();
-        if (studio == null) { studio = new Studio(model); studio.Closed += (o, e) => studio = null; System.Windows.Forms.Integration.ElementHost.EnableModelessKeyboardInterop(studio); }
+        if (studio == null) { studio = new Studio(model); studio.Closed += (o, e) => studio = null; }
         if (studio.WindowState == System.Windows.WindowState.Minimized) studio.WindowState = System.Windows.WindowState.Normal;
         studio.Show(); studio.Activate();
     }
-    public void Dispose() { panel?.Close(); model.Changed -= Draw; Native.UnregisterHotKey(Handle, 1); icon.Visible = false; icon.Dispose(); DestroyHandle(); }
+    public void Dispose()
+    {
+        model.Changed -= Schedule;
+        update.Stop();
+        icon.Dispose();
+        if (!messages.IsDisposed)
+        {
+            Native.UnregisterHotKey(messages.Handle, 1);
+            messages.RemoveHook(Message);
+            host.Close();
+        }
+    }
 }

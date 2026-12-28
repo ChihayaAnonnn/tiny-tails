@@ -31,5 +31,8 @@
     <PackageReference Include="WPF-UI" Version="4.3.0" GeneratePathProperty="true" />
     <EmbeddedResource Include="$(PkgWPF-UI)/LICENSE.md" LogicalName="Wpf.Ui.LICENSE.md" />
     <EmbeddedResource Include="$(PkgWPF-UI)/ThirdPartyNotices.txt" LogicalName="Wpf.Ui.ThirdPartyNotices.txt" />
+    <PackageReference Include="WPF-UI.Tray" Version="4.3.0" GeneratePathProperty="true" />
+    <EmbeddedResource Include="$(PkgWPF-UI_Tray)/LICENSE.md" LogicalName="Wpf.Ui.Tray.LICENSE.md" />
+    <EmbeddedResource Include="$(PkgWPF-UI_Tray)/ThirdPartyNotices.txt" LogicalName="Wpf.Ui.Tray.ThirdPartyNotices.txt" />
   </ItemGroup>
 </Project>

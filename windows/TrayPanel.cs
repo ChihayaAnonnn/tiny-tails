@@ -9,6 +9,9 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
+using static Theme;
+using UI = Wpf.Ui.Controls;
+using Symbol = Wpf.Ui.Controls.SymbolRegular;
 using System.Windows.Threading;
 using static Lang;
 using Skin = global::Style;
@@ -16,18 +19,17 @@ using Skin = global::Style;
 /// One short-lived window per opening. Only the overlay owns the live yarn and frame data.
 sealed class TrayPanel : Window
 {
-    const int CardWidth = 320, TileWidth = 52;
+    const int CardWidth = 336, TileWidth = 52;
     readonly Model model;
     readonly Overlay overlay;
     readonly DispatcherTimer status = new() { Interval = TimeSpan.FromMilliseconds(250) };
-    readonly Path ears = new() { Data = Geometry.Parse(
-        "M0,134 V48 L17,7 Q20,-4 29,5 L51,24 H269 L291,5 Q300,-4 303,7 L320,48 V134 Z") };
-    readonly Image portrait = new() { Width = 104, Height = 104 };
-    readonly TextBlock title = new() { FontSize = 20, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis };
+    readonly Image portrait = new() { Width = 68, Height = 68 };
+    readonly TextBlock title = new() { FontSize = 18, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
     readonly TextBlock yarnText = Toy.Name("");
     readonly TextBlock amount = Toy.Name("");
     readonly TextBlock stats = new() { FontSize = 11, HorizontalAlignment = HorizontalAlignment.Right };
-    readonly PlaySwitch power, sounds;
+    readonly PlaySwitch power;
+    readonly UI.ToggleSwitch sounds;
     readonly PlaySlider size;
     readonly Button yarn;
     readonly StackPanel tiles = new() { Orientation = Orientation.Horizontal };
@@ -39,57 +41,61 @@ sealed class TrayPanel : Window
     public TrayPanel(Model m, Overlay o, Action customize, Action quit)
     {
         model = m; overlay = o;
-        Title = "TinyTails"; FontFamily = new FontFamily(Lang.Font); Foreground = Toy.B("231D1D");
+        Title = "TinyTails"; FontFamily = new FontFamily(Lang.Font); Foreground = Dark; FontSize = 13;
         WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize;
         AllowsTransparency = true; Background = Brushes.Transparent; Topmost = true;
         ShowInTaskbar = false; WindowStartupLocation = WindowStartupLocation.Manual;
         SizeToContent = SizeToContent.WidthAndHeight;
-        var card = new StackPanel { Width = CardWidth, Margin = new Thickness(16),
-            Effect = new DropShadowEffect { BlurRadius = 14, ShadowDepth = 3, Opacity = .32 } };
+        var card = new StackPanel { Width = CardWidth, Margin = new Thickness(Inset),
+            Effect = new DropShadowEffect { BlurRadius = 14, ShadowDepth = 3, Opacity = .20, Color = Toy.C("242535") } };
         Content = fit; fit.Child = card;
-        power = new PlaySwitch(m, "", true) { ToolTip = "Ctrl+Alt+Shift+C" };
+        power = new PlaySwitch(m, "", true) { ToolTip = "Ctrl+Alt+Shift+C", VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(power, "TinyTails");
         power.Click += (_, _) => m.Toggle(power.IsChecked == true);
         card.Children.Add(Header());
 
-        var body = new StackPanel { Margin = new Thickness(16, 12, 16, 14) };
-        card.Children.Add(new Border { Background = Toy.B(Toy.Card(m)), CornerRadius = new CornerRadius(0, 0, 24, 24), Child = body });
+        var body = new StackPanel { Margin = new Thickness(Inset, 12, Inset, Inset) };
+        card.Children.Add(new Border { Background = Theme.Surface, CornerRadius = new CornerRadius(0, 0, 16, 16), Child = body });
         body.Children.Add(Gallery());
-        var row = new DockPanel { Margin = new Thickness(12, 0, 12, 0) };
-        row.Children.Add(new Pic(34, 34, (g, _) => Toy.Ball(g, 17, 17, 15, Toy.Yarn(m) ? "F3CB57" : "C23A54", 0)));
-        yarnText.FontSize = 14; yarnText.FontWeight = FontWeights.Bold; yarnText.Foreground = Toy.B(Toy.Ink(m));
-        row.Children.Add(FitText(yarnText, 10));
-        yarn = Command(new Border { Background = Toy.B(Toy.Accent(m)), Height = 48, CornerRadius = new CornerRadius(15), Child = row }, () => { if (m.set.enabled) o.ToggleYarn(); });
-        yarn.Margin = new Thickness(0, 12, 0, 14);
+        var row = new DockPanel { HorizontalAlignment = HorizontalAlignment.Center };
+        row.Children.Add(new Pic(28, 28, (g, _) => Toy.Ball(g, 14, 14, 13, Toy.Yarn(m) ? "F3CB57" : "C23A54", 0)));
+        yarnText.FontSize = 14;
+        yarnText.Foreground = OnAccent;
+        row.Children.Add(FitText(yarnText, Gap));
+        var primary = ControlButton(row, () => { if (m.set.enabled) o.ToggleYarn(); });
+        primary.Background = primary.BorderBrush = Accent;
+        primary.MouseOverBackground = primary.MouseOverBorderBrush = Toy.B(Toy.Yarn(m) ? "AB3049" : "D9A522");
+        primary.Height = 42;
+        primary.Margin = new Thickness(0, 12, 0, Inset);
+        yarn = primary;
         body.Children.Add(yarn);
 
         var label = new DockPanel();
-        amount.Foreground = Toy.B(Toy.Soft(m)); DockPanel.SetDock(amount, Dock.Right);
+        amount.Foreground = Soft; DockPanel.SetDock(amount, Dock.Right);
         label.Children.Add(amount); label.Children.Add(Toy.Name(L("cursor.size"))); body.Children.Add(label);
         size = new PlaySlider(m, "size", 36, 150) { Margin = new Thickness(0, 3, 0, 7) };
         AutomationProperties.SetName(size, L("cursor.size"));
         size.ValueChanged += (_, _) => m.SetSize(size.Value);
         body.Children.Add(size);
-        sounds = new PlaySwitch(m, L("menu.sounds"));
-        sounds.Click += (_, _) => { m.SetSounds(sounds.IsChecked == true); m.Sound(Act.meow); };
-        body.Children.Add(sounds);
+        sounds = Setting(body, L("menu.sounds"), on => { m.SetSounds(on); m.Sound(Act.meow); });
         var info = new Grid { Margin = new Thickness(0, 9, 0, 12) };
-        info.Children.Add(new TextBlock { Text = "Ctrl+Alt+Shift+C", FontSize = 11, Foreground = Toy.B(Toy.Soft(m)) });
-        stats.Foreground = Toy.B(Toy.Soft(m)); info.Children.Add(stats); body.Children.Add(info);
+        info.Children.Add(new TextBlock { Text = "Ctrl+Alt+Shift+C", FontSize = 11, Foreground = Soft });
+        stats.Foreground = Soft; info.Children.Add(stats); body.Children.Add(info);
 
         var foot = new Grid();
         foot.ColumnDefinitions.Add(new ColumnDefinition()); foot.ColumnDefinitions.Add(new ColumnDefinition());
-        void Footer(int column, string text, string icon, Action click)
+        void Footer(int column, string text, Symbol symbol, Action click)
         {
-            var line = new DockPanel { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(7, 0, 7, 0) };
-            line.Children.Add(Symbol(icon)); line.Children.Add(FitText(Toy.Name(text), 7));
-            var button = Command(new Border { Child = line, CornerRadius = new CornerRadius(12), Height = 36,
-                Background = Toy.B("000000", .065) }, () => { Close(); click(); }, text);
+            var button = ControlButton(FitText(Toy.Name(text), 0), () => { Close(); click(); });
+            button.Icon = IconOf(symbol);
+            button.Height = ButtonHeight;
             button.Margin = column == 0 ? new Thickness(0, 0, 4, 0) : new Thickness(4, 0, 0, 0);
-            Grid.SetColumn(button, column); foot.Children.Add(button);
+            AutomationProperties.SetName(button, text);
+            Grid.SetColumn(button, column);
+            foot.Children.Add(button);
         }
-        Footer(0, L("menu.customize"), "M1,13 L2,9 L10,1 L13,4 L5,12 Z M8,3 L11,6", customize);
-        Footer(1, L("menu.quit"), "M7,1 V7 M3.5,3 A5.5,5.5 0 1 0 10.5,3", quit);
+        Footer(0, L("menu.customize"), Symbol.Edit24, customize);
+        Footer(1, L("menu.quit"), Symbol.Power24, quit);
         body.Children.Add(foot);
 
         Refresh(); SyncSize();
@@ -108,51 +114,50 @@ sealed class TrayPanel : Window
 
     void Dismiss(object sender, EventArgs e) => Close();
 
-    static Button Command(FrameworkElement content, Action click, string label = null)
-    {
-        var b = new Button { Style = Toy.Get("bare"), Content = content };
-        if (label != null) AutomationProperties.SetName(b, label);
-        b.Click += (_, _) => click();
-        return b;
-    }
-    static Path Symbol(string data) => new() { Data = Geometry.Parse(data), Width = 15, Height = 15, Stroke = Toy.B("362F2C"),
-        StrokeThickness = 1.6, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
-        StrokeLineJoin = PenLineJoin.Round, VerticalAlignment = VerticalAlignment.Center };
     static Viewbox FitText(TextBlock words, int gap) => new() { Child = words, StretchDirection = StretchDirection.DownOnly,
         HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(gap, 0, 0, 0) };
 
     Grid Header()
     {
-        var top = new Grid { Height = 134 };
-        top.Children.Add(ears);
-        var row = new DockPanel { Margin = new Thickness(20, 24, 12, 0) };
-        DockPanel.SetDock(portrait, Dock.Right); row.Children.Add(portrait);
-        var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var top = new Grid { Height = 110 };
+        // Small ears keep the tray silhouette without tinting the whole panel with the pet’s fur.
+        top.Children.Add(new Path { Fill = Theme.Tint, Data = Geometry.Parse(
+            "M0,110 V43 Q0,30 13,30 H22 L26,7 Q27,0 34,4 L69,30 H267 L302,4 Q309,0 310,7 L314,30 H323 Q336,30 336,43 V110 Z") });
+        var row = new DockPanel { Margin = new Thickness(8, 30, Inset, 0) };
+        row.Children.Add(portrait);
+        DockPanel.SetDock(power, Dock.Right);
+        row.Children.Add(power);
+        var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 6, 0) };
+        stack.Children.Add(new TextBlock { Text = "TinyTails", Foreground = Strong, FontWeight = FontWeights.SemiBold, FontSize = 12 });
         stack.Children.Add(title);
-        stack.Children.Add(new Border { Background = Brushes.White, CornerRadius = new CornerRadius(18),
-            HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 7, 0, 0),
-            Padding = new Thickness(12, 3, 6, 3), Child = power });
-        row.Children.Add(stack); top.Children.Add(row);
+        row.Children.Add(stack);
+        top.Children.Add(row);
         return top;
     }
 
     DockPanel Gallery()
     {
-        // Five complete thumbnails between the two 24px arrows.
-        var gallery = new DockPanel { Margin = new Thickness(-10, 0, -10, 0) };
+        // Five 52-DIP thumbnails and two 24-DIP arrows.
+        var gallery = new DockPanel { Margin = new Thickness(-2, 0, -2, 0) };
         void Scroll(int n) => strip.ScrollToHorizontalOffset(strip.HorizontalOffset + n * TileWidth);
         foreach (int d in new[] { -1, 1 })
         {
-            var arrow = Command(Symbol(d < 0 ? "M10,2 L5,7 L10,12" : "M5,2 L10,7 L5,12"), () => Scroll(d * 3),
-                L("menu.style") + (d < 0 ? " ←" : " →"));
-            arrow.Width = 24; DockPanel.SetDock(arrow, d < 0 ? Dock.Left : Dock.Right);
+            var arrow = ControlButton(IconOf(d < 0 ? Symbol.ChevronLeft24 : Symbol.ChevronRight24), () => Scroll(d * 3));
+            AutomationProperties.SetName(arrow, L("menu.style") + (d < 0 ? " ←" : " →"));
+            arrow.Width = 24; arrow.MinWidth = 0; arrow.Padding = new Thickness(0);
+            arrow.Background = arrow.BorderBrush = Brushes.Transparent;
+            DockPanel.SetDock(arrow, d < 0 ? Dock.Left : Dock.Right);
             gallery.Children.Add(arrow);
         }
         foreach (var s in model.custom.AsEnumerable().Reverse().Concat(Skin.Builtins))
         {
-            var tile = new Border { Margin = new Thickness(2), Width = TileWidth - 4, Height = TileWidth - 4, CornerRadius = new CornerRadius(12),
-                BorderThickness = new Thickness(2), Child = new Image { Source = Studio.Thumb(s), Width = TileWidth - 10, Height = TileWidth - 10 } };
-            var b = Command(tile, () => model.Select(s.id), s.Title);
+            var thumb = new Image { Source = Studio.Thumb(s), Width = TileWidth - 10, Height = TileWidth - 10 };
+            var b = ControlButton(thumb, () => model.Select(s.id));
+            b.Width = b.Height = TileWidth - 4;
+            b.Margin = new Thickness(2);
+            b.BorderThickness = new Thickness(1.5);
+            b.Padding = new Thickness(0);
+            AutomationProperties.SetName(b, s.Title);
             b.Tag = s.id; b.ToolTip = s.Title;
             tiles.Children.Add(b);
         }
@@ -177,21 +182,16 @@ sealed class TrayPanel : Window
         if (shown != s.id)
         {
             shown = s.id;
-            var hex = s.animal == Animal.picture ? "F3CB57" : s.pattern >= Pattern.suit ? s.fur2 : s.fur;
-            var color = Toy.C(hex);
-            ears.Fill = Toy.B(hex);
-            title.Foreground = .3 * color.R + .59 * color.G + .11 * color.B < 140 ? Brushes.White : Brushes.Black;
             title.Text = s.Title; title.ToolTip = s.Title; portrait.Source = Studio.Thumb(s);
             foreach (Button b in tiles.Children)
             {
                 bool chosen = (string)b.Tag == s.id;
-                var tile = (Border)b.Content;
-                tile.Background = chosen ? Toy.B(Toy.Accent(model), .15) : Toy.B("000000", .05);
-                tile.BorderBrush = chosen ? Toy.B(Toy.Accent(model)) : Brushes.Transparent;
+                b.Background = chosen ? Theme.Tint : PageBrush;
+                b.BorderBrush = chosen ? Accent : Brushes.Transparent;
                 AutomationProperties.SetItemStatus(b, chosen ? L("state.on") : "");
             }
             if (IsLoaded) CenterChoice();
-            power.Redraw(); sounds.Redraw(); size.InvalidateVisual();
+            power.Redraw(); size.InvalidateVisual();
         }
         bool on = model.set.enabled;
         power.IsChecked = on; power.Words.Text = L(on ? "state.on" : "state.off");

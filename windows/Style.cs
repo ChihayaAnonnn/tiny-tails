@@ -115,7 +115,7 @@ sealed class Style
         s.fluff = s.animal == Animal.fox ? 2.4f : (float)In(0.9, 1.9);
         return s;
     }
-    static string Hsb(double h, double s, double b)
+    internal static string Hsb(double h, double s, double b)
     {
         h = (h - Math.Floor(h)) * 6;
         double F(double n) { double k = (n + h) % 6; return b - b * s * Math.Max(0, Math.Min(Math.Min(k, 4 - k), 1)); }

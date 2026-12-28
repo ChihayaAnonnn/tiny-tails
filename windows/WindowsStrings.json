@@ -3,30 +3,55 @@
     "fps.desktop": "Desktop pet limit",
     "fps.preview": "Preview limit",
     "fps.display": "Match display",
-    "fps.note": "FPS drops automatically when the pet rests or the preview is in the background."
+    "fps.note": "FPS drops automatically when the pet rests or the preview is in the background.",
+    "colour.apply": "Apply",
+    "colour.cancel": "Cancel",
+    "colour.recent": "Recent colours",
+    "colour.hue": "Hue",
+    "colour.sv": "Saturation and brightness"
   },
   "zh-Hans": {
     "fps.desktop": "桌面宠物帧率上限",
     "fps.preview": "主界面预览帧率上限",
     "fps.display": "跟随屏幕刷新率",
-    "fps.note": "宠物待机、睡眠和后台预览时会自动降帧。"
+    "fps.note": "宠物待机、睡眠和后台预览时会自动降帧。",
+    "colour.apply": "应用",
+    "colour.cancel": "取消",
+    "colour.recent": "最近使用的颜色",
+    "colour.hue": "色相",
+    "colour.sv": "饱和度和明度"
   },
   "es": {
     "fps.desktop": "Límite de la mascota",
     "fps.preview": "Límite de vista previa",
     "fps.display": "Según pantalla",
-    "fps.note": "La mascota reduce los FPS en reposo y al dormir. La vista previa también los reduce en segundo plano."
+    "fps.note": "La mascota reduce los FPS en reposo y al dormir. La vista previa también los reduce en segundo plano.",
+    "colour.apply": "Aplicar",
+    "colour.cancel": "Cancelar",
+    "colour.recent": "Colores recientes",
+    "colour.hue": "Tono",
+    "colour.sv": "Saturación y brillo"
   },
   "fr": {
     "fps.desktop": "Limite de l’animal",
     "fps.preview": "Limite de l’aperçu",
     "fps.display": "Selon l’écran",
-    "fps.note": "La fréquence baisse au repos et pendant le sommeil, ainsi que pour l’aperçu en arrière-plan."
+    "fps.note": "La fréquence baisse au repos et pendant le sommeil, ainsi que pour l’aperçu en arrière-plan.",
+    "colour.apply": "Appliquer",
+    "colour.cancel": "Annuler",
+    "colour.recent": "Couleurs récentes",
+    "colour.hue": "Teinte",
+    "colour.sv": "Saturation et luminosité"
   },
   "ja": {
     "fps.desktop": "ペットの上限 FPS",
     "fps.preview": "プレビューの上限 FPS",
     "fps.display": "画面に合わせる",
-    "fps.note": "待機中や睡眠中のペットと、バックグラウンドのプレビューは自動的にフレームレートを下げます。"
+    "fps.note": "待機中や睡眠中のペットと、バックグラウンドのプレビューは自動的にフレームレートを下げます。",
+    "colour.apply": "適用",
+    "colour.cancel": "キャンセル",
+    "colour.recent": "最近使った色",
+    "colour.hue": "色相",
+    "colour.sv": "彩度と明度"
   }
 }

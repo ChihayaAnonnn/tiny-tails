@@ -57,6 +57,7 @@ sealed class Settings
     public bool enabled = true, hidePointer = true, showDot = true, hideTyping = true, naps = true, sounds = false;
     public double size = 72, opacity = 1, soundVolume = 0.5;
     public volatile int desktopFps = FrameClock.DefaultDesktop; // read by the overlay thread
+    public string[] recentColours = Array.Empty<string>();
     public int previewFps = FrameClock.FollowDisplay;
 }
 
