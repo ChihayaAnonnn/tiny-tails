@@ -1,5 +1,7 @@
 # Cat Cursor
 
+**English** · [简体中文](README.zh-CN.md)
+
 Your mouse pointer, replaced by a little cat that runs after your mouse. Or a fox. Or a bunny.
 
 ![Characters running and talking](docs/demo.gif)
