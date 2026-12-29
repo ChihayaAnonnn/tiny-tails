@@ -107,7 +107,7 @@ static class Still
         }
     }
 
-    // Matching the Mac --heroes sheet: running on light and dark, with a tap in the middle.
+    // Running on light and dark, with the two-paw signature in the middle.
     public static void Heroes(string path)
     {
         var heroes = Style.Builtins.Where(s => s.hero != Power.none).ToArray();
@@ -126,10 +126,10 @@ static class Still
             f.anim.Species = s.animal;
             f.jump(new P2(col == 1 ? 230 : 60, 90));
             var powers = new Powers();
-            for (int i = 0; i < (col == 1 ? 70 : 34); i++)
+            for (int i = 0; i < (col == 1 ? 78 : 34); i++)
             {
                 var at = col == 1 ? new P2(260, 90) : new P2(60 + i * 12.5, 95 + 45 * Math.Sin(i * .12));
-                f.step(dt, new MouseSample { p = at, leftClicks = i == 60 ? 1 : 0 });
+                f.step(dt, new MouseSample { p = at, otherClicks = i == 60 ? 1 : 0 });
                 powers.Step(dt, s, new((float)f.pos.x, (float)f.pos.y), k, f.anim, f.cue);
             }
             Renderer.Shared.DrawPowersBitmap(powers.Sparks(s, k), fx, new V4(0, 0, fx.w, fx.h));

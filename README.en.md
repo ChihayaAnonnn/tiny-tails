@@ -53,11 +53,13 @@ Leave the mouse alone for a few seconds and your cat starts to play. Pick its to
 
 ![The built-in characters](docs/characters.png)
 
-## 6 superheroes (Mac only for now)
+## 6 superheroes
 
 ![Voltpaw, Emberfox, Frostbun, Bouldor, Duskclaw and Novahound](docs/heroes.png)
 
 Move fast or click to see their powers: lightning, fire, ice, earthquakes, shadow smoke and stars. They're at the end of the **Styles** row. You can also give a cape, a hero suit or a power to your own characters.
+
+On Windows, click the middle mouse button or select **Both paws** in Studio to trigger the selected power’s signature move. Turn on **Show bones** to see how the legs, ears, tail and cape move together.
 
 [Watch them in action](https://www.youtube.com/shorts/15-0VEQwVsY)
 

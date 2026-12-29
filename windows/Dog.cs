@@ -157,6 +157,7 @@ sealed class DogRig : AnimalRig
         {
             float u = (float)i / count, v = (float)(i + 1) / count;
             float up = pose.tailUp + (.42f + 3 * pose.tailCurl) * u - .36f * sin(u * PI);
+            up = rig.TailUnderCape(up, i * length);
             float side = pose.tailSide + pose.tailSideCurl * u * 5;
             var next = root + new V3(-cos(up) * cos(side), cos(up) * sin(side), sin(up)) * length;
             if (!rig.rolling) next.z = max(next.z, 5);

@@ -31,31 +31,36 @@ sealed class Powers
 
     readonly List<Bit> bits = new();
     readonly List<Arc> arcs = new();
-    readonly List<(Vector2 p, double time, bool on)> trail = new();
+    readonly List<(Vector2 p, double time)> trail = new();
     readonly float[,] strands = new float[4, 64];
     double clock, strandAt, nextIdle = 1.5;
     float owed;
     Power kind;
+    Animal species;
+    Vector2? previousFeet;
+    bool running;
+    Act? pending;
 
-    public bool Empty => bits.Count == 0 && arcs.Count == 0 && !trail.Exists(t => t.on);
+    public bool Empty => bits.Count == 0 && arcs.Count == 0 && trail.Count == 0 && pending == null;
     public void Clear()
     {
         bits.Clear(); arcs.Clear(); trail.Clear();
         clock = strandAt = owed = 0; nextIdle = 1.5;
+        running = false; previousFeet = null; pending = null;
     }
 
     static float R(float a, float b) => a + (b - a) * Random.Shared.NextSingle();
     static V4 Color(string hex, float alpha) { var c = Style.Vec(hex); c.w = alpha; return c; }
 
-    public void Step(float dt, Style style, Vector2 feet, float k, Animator anim, Act? cue,
-                     Vector2 drift = default, bool quiet = false)
+    // Only resolve geometry on emission ticks. The painter can use that same
+    // frame, including the posed toes, cape and dynamically bent tail.
+    public RigFrame Step(float dt, Style style, Vector2 feet, float k, Animator anim, Act? cue,
+                         Vector2 drift = default, bool quiet = false)
     {
         var power = style.animal == Animal.picture ? Power.none : style.hero;
-        if (kind != power) { Clear(); kind = power; }
-        if (kind == Power.none) return;
+        if (kind != power || species != style.animal) { Clear(); kind = power; species = style.animal; }
+        if (kind == Power.none) return null;
         clock += dt;
-        var main = Style.Vec(style.accent);
-        var second = Style.Vec(style.accessoryColor);
         float friction = MathF.Exp(-2.2f * dt);
         foreach (var b in bits)
         {
@@ -79,24 +84,40 @@ sealed class Powers
         arcs.RemoveAll(a => a.age >= a.life);
         for (int i = 0; i < trail.Count; i++)
         {
-            var t = trail[i]; trail[i] = (t.p + drift * dt, t.time, t.on);
+            var t = trail[i]; trail[i] = (t.p + drift * dt, t.time);
         }
         trail.RemoveAll(t => clock - t.time > .34);
-        if (quiet) return;
-
         var act = anim.act;
-        var last = trail.Count == 0 ? feet : trail[^1].p;
-        float dist = Vector2.Distance(feet, last), speed = dist / max(dt, .001f) / k;
-        bool fast = act == Act.run || (act == Act.drag || act == Act.walk) && speed > 170;
-        trail.Add((feet, clock, fast));
-        var body = feet + new Vector2(0, 30 * k);
-        if (fast && power != Power.lightning && dist < 600)
+        float dist = Vector2.Distance(feet, (previousFeet ?? feet) + drift * dt);
+        previousFeet = feet;
+        if (quiet) { pending = null; running = false; return null; }
+
+        // A click starts the wind-up. Emit once when the paw comes down,
+        // including when the animator holds the contact pose for a long press.
+        if (cue is Act.leftPaw or Act.rightPaw or Act.bothPaws) pending = cue;
+        if (pending != act) pending = null;
+        bool contact = pending != null && anim.t >= .13f;
+        bool idle = (act == Act.idle || act == Act.sit) && clock > nextIdle;
+        float speed = dist / max(dt, .001f) / k;
+        bool fast = dist < 600 && (act == Act.run || (act == Act.drag || act == Act.walk) && speed > 170);
+        if (fast && !running) { trail.Clear(); owed = 0; }
+        running = fast;
+        if (!fast && !contact && !idle && cue is not (Act.meow or Act.fall)) return null;
+
+        var frame = Still.Build(anim, style);
+        Vector2 At(V2 point) => feet + new Vector2(point.x - Rig.OriginX, point.y - Rig.OriginY) * k;
+        var main = Style.Vec(style.accent);
+        var second = Style.Vec(style.accessoryColor);
+        var source = At(HeroMoves.Trail(power, frame));
+        var last = trail.Count == 0 ? source : trail[^1].p;
+        if (fast) trail.Add((source, clock));
+        if (fast && power != Power.lightning)
         {
-            owed += min(16, dist / k / (power == Power.fire ? 3.2f : power == Power.shadow ? 4.5f : 6) + .25f);
+            owed += min(16, dist / k / (power == Power.fire ? 3.2f : power == Power.shadow ? 4.5f : 6) + 15 * dt);
             while (owed >= 1)
             {
                 owed--;
-                var p = Vector2.Lerp(last, feet, R(0, 1)) + new Vector2(R(-9, 9), R(8, 48)) * k;
+                var p = Vector2.Lerp(last, source, R(0, 1)) + new Vector2(R(-3, 3), R(-3, 3)) * k;
                 switch (power)
                 {
                     case Power.fire: Flame(p, k, main, second); break;
@@ -107,8 +128,8 @@ sealed class Powers
                         break;
                     case Power.quake:
                         if (R(0, 1) < .35f)
-                            Rock(new(p.X, feet.Y + 3 * k), k, new Vector2(R(-60, 60), R(60, 150)) * k, feet.Y + R(-6, 4) * k);
-                        else Add(Glow.smoke, new(p.X, feet.Y + R(0, 6) * k), Color("CBB79C", .5f), .55f, R(4, 8) * k, 12, new Vector2(R(-14, 14), R(5, 24)) * k);
+                            Rock(p, k, new Vector2(R(-60, 60), R(60, 150)) * k, p.Y + R(-6, 0) * k);
+                        else Add(Glow.smoke, p, Color("CBB79C", .5f), .55f, R(4, 8) * k, 12, new Vector2(R(-14, 14), R(5, 24)) * k);
                         break;
                     case Power.shadow: Smoke(p, k, main, second); break;
                     case Power.stars:
@@ -122,26 +143,39 @@ sealed class Powers
             strandAt = clock;
             for (int n = 0; n < 4; n++) for (int i = 0; i < 64; i++) strands[n, i] = R(-1, 1);
         }
-        if (cue is Act.leftPaw or Act.rightPaw or Act.bothPaws)
+        if (contact)
         {
-            var paw = feet + new Vector2(cos(anim.heading), sin(anim.heading) * .42f) * (33 * k);
-            Burst(paw, k, main, second, cue == Act.bothPaws ? 1.5f : 1, feet.Y);
+            pending = null;
+            var paw = At(frame.Paw(act));
+            Burst(paw, k, main, second, act == Act.bothPaws ? 1.5f : 1, feet.Y);
+            if (act == Act.bothPaws)
+            {
+                if (power == Power.lightning) Bolt(source, paw, 2 * k, .24f, main, k);
+                if (power == Power.fire) Flame(source, k, main, second);
+                if (power == Power.shadow) Smoke(source, k, main, second);
+                if (power == Power.stars) Add(Glow.star, source, main, .6f, 12 * k, -8, new(0, 35 * k));
+                if (power == Power.ice)
+                    for (int i = 0; i < 2; i++)
+                        Add(Glow.flake, At(frame.EarTip(i == 0)), main, .75f, 6 * k, -4, new(0, 15 * k), 0, 2);
+            }
         }
-        if (cue is Act.meow or Act.fall) Burst(body, k, main, second, 1.3f, feet.Y);
-        if ((act == Act.idle || act == Act.sit) && clock > nextIdle)
+        if (cue is Act.meow or Act.fall)
+            Burst(At(cue == Act.meow ? frame.mouth : frame.Chest), k, main, second, 1.3f, feet.Y);
+        if (idle)
         {
             nextIdle = clock + R(.35f, 1.1f);
             float side = R(0, 1) < .5f ? 1 : -1;
-            var p = body + new Vector2(side * R(16, 34), R(-18, 26)) * k;
+            var p = source;
             switch (power)
             {
                 case Power.lightning: Bolt(p, p + new Vector2(side * R(8, 20), R(-20, 20)) * k, k, .16f, R(0, 1) < .5f ? main : second, k); break;
                 case Power.fire: Flame(p, k * .7f, main, second); break;
-                case Power.ice: Add(Glow.flake, p + new Vector2(0, 26 * k), main, 1.6f, 4 * k, -1, new Vector2(R(-6, 6), -22) * k, R(0, 3), 1); break;
+                case Power.ice: Add(Glow.flake, At(frame.EarTip(side > 0)), main, 1.6f, 4 * k, -1, new Vector2(R(-6, 6), -22) * k, R(0, 3), 1); break;
                 case Power.shadow: Smoke(new(p.X, feet.Y + 6 * k), k * .8f, main, second); break;
                 case Power.stars: Add(Glow.star, p, main, .9f, 9 * k, -5, new(0, 9 * k), 0, .8f); break;
             }
         }
+        return frame;
     }
 
     Bit Add(Glow kind, Vector2 p, V4 color, float life, float radius, float grow,
@@ -233,7 +267,6 @@ sealed class Powers
             float carry = 0, gap = 13 * k;
             for (int i = trail.Count - 1; i > 0 && path.Count < 62; i--)
             {
-                if (!trail[i].on) continue;
                 var a = trail[i].p; var b = trail[i - 1].p;
                 float distance = Vector2.Distance(a, b);
                 if (distance <= .01f || distance >= 900) continue;
@@ -244,13 +277,13 @@ sealed class Powers
                 }
                 carry -= distance;
             }
-            float[] heights = { 50, 34, 20, 8 };
+            float[] heights = { 18, 6, -6, -18 };
             for (int n = 0; n < heights.Length; n++)
             {
                 Vector2 At(int i)
                 {
                     float amount = min(1, i / 3f);
-                    return path[i].p + new Vector2(strands[(n + 1) % 4, i] * 6 * amount, heights[n] + strands[n, i] * 11 * amount) * k;
+                    return path[i].p + new Vector2(strands[(n + 1) % 4, i] * 6, heights[n] + strands[n, i] * 11) * (amount * k);
                 }
                 var c = Style.Vec(n % 2 == 0 ? style.accent : style.accessoryColor);
                 float w = (n == 1 ? 3 : 2) * k;

@@ -32,13 +32,82 @@ sealed class RabbitRig : AnimalRig
         p.earBack = .12f + .08f * sin(time * 2);
     }
 
-    // Enter sleep directly. Wake and fall recovery still use the shared loaf.
-    public override void Sleep(ref Pose p, float time, float elapsed)
+    public override void Sleep(ref Pose p, float time, float elapsed) => Loaf(ref p, time);
+
+    public override void Loaf(ref Pose p, float time)
     {
         float b = sin(time * 1.7f);
         p.hip = new V3(-11, 0, 17 + .6f * b);
         p.chest = new V3(8, 0, 16); p.head = new V3(21, 1, 20 + .45f * b);
         p.fl.x = p.fr.x = 12; p.headRoll = .12f; p.earBack = 1;
+    }
+
+    public override void Bow(ref Pose p)
+    {
+        // Stretch out of the loaf with the long hind feet trailing together.
+        p.hip = new V3(-16, 0, 23); p.chest = new V3(10, 0, 16); p.head = new V3(24, 0, 32);
+        p.fl = new V3(35, 6, 5); p.fr = new V3(35, -6, 5);
+        p.hl = new V3(-30, 9, 5); p.hr = new V3(-30, -9, 5);
+        p.earBack = .76f; p.headPitch = .07f;
+    }
+
+    public override void Tap(ref Pose p, Act act, float elapsed)
+    {
+        if (elapsed >= .3f) return;
+        bool both = act == Act.bothPaws, windup = elapsed < .07f;
+        float side = both ? 0 : act == Act.leftPaw ? 1 : -1;
+        p.hip.z -= windup ? 2 : 4;
+        p.chest = windup ? new V3(5, -side, 35) : new V3(15, 2 * side, 21);
+        p.head = windup ? new V3(12, 0, 55) : new V3(24, 3 * side, 40);
+        p.headRoll = -.11f * side;
+        // Bring both ears back before a two-paw leap, especially with long ears.
+        p.earBack = !windup ? .67f : both ? .6f : .2f;
+        p.squash = windup ? .055f : -.07f;
+        if (both && windup) p.lift = 5;
+        if (side >= 0) p.fl = windup ? new V3(20, 7, 26) : new V3(32, 5, 5);
+        if (side <= 0) p.fr = windup ? new V3(20, -7, 26) : new V3(32, -5, 5);
+    }
+
+    public override void Purr(ref Pose p, float time, float phase)
+    {
+        // A little sideways kick at the top of each happy hop.
+        float u = frac(phase * 2), jump = Arc(u, .15f, .85f), twist = sin(phase * 2 * PI) * jump;
+        p.lift = jump * 11; p.squash = .06f * jump - .07f * Arc(u, 0, .18f);
+        p.hip.y = 5 * twist; p.headRoll = -.2f * twist; p.earBack = .55f * jump;
+        p.fl.z += 10 * jump; p.fr.z += 10 * jump;
+        p.hl.x -= 10 * jump; p.hr.x -= 10 * jump;
+        p.hl.y += 6 * twist; p.hr.y += 6 * twist;
+    }
+
+    public override void Tumble(ref Pose p, float time, float side)
+    {
+        float kick = sin(time * 13);
+        p.rollX = side * PI * .58f; p.earBack = 1;
+        p.head = new V3(20, 0, 35); p.headPitch = -.4f;
+        p.fl = new V3(14, 5, 15); p.fr = new V3(14, -5, 15);
+        p.hl = new V3(-14 + 6 * kick, 9, 3); p.hr = new V3(-14 - 6 * kick, -9, 3);
+    }
+
+    public override void FinishPose(ref Pose p, Act act, float time)
+    {
+        if (act == Act.roll)
+        {
+            p.head = new V3(11, 0, 27); p.headPitch = -.28f;
+            p.hl = new V3(1, 9, 11); p.hr = new V3(1, -9, 11);
+        }
+        if (act == Act.meow)
+        {
+            float call = p.mouth;
+            p.chest.z += 8 * call; p.head.z += 7 * call;
+            p.fl.z += 14 * call; p.fr.z += 14 * call;
+        }
+        if (act == Act.play)
+        {
+            // Keep toy contact points intact while the hindquarters crouch.
+            p.hip.z -= max(0, p.hip.z - 22) * .55f;
+            p.earBack += .5f * clamp01((35 - p.chest.z) / 15);
+        }
+        p.earSwing = p.earBack;
     }
 
     // Half of a parabola on each side of the apex. Feet have different contact intervals.
@@ -93,13 +162,12 @@ sealed class RabbitRig : AnimalRig
         foreach (float side in new[] { 1f, -1f })
         {
             V3 shoulder = pose.chest + new V3(0, side * 6, -3);
-            V3 wrist = side > 0 ? pose.fl : pose.fr;
-            V3 elbow = V3.Mix(shoulder, wrist, .55f) + new V3(-4, 0, 0);
-            V3 tip = wrist + new V3(4, 0, 0);
-            rig.Add(shoulder, 7, elbow, 5.2f, Part.foreleg, 5, t1:.5f);
-            rig.Add(elbow, 5.2f, wrist, 4.7f, Part.forelow, 3, t0:.5f);
-            rig.Add(wrist, 5, tip, 4.7f, Part.paw, 2);
-            rig.Guide(new[] { rig.Flat(shoulder), rig.Flat(elbow), rig.Flat(wrist), rig.Flat(tip) });
+            V3 pad = side > 0 ? pose.fl : pose.fr;
+            float fold = clamp01((pad.z - 5) / 12);
+            V3 elbow = V3.Mix(shoulder, pad, .48f) + new V3(-4 - fold, 0, 0);
+            V3 wrist = V3.Mix(shoulder, pad, .76f) + new V3(3 * fold, 0, 1);
+            V3 tip = pad + new V3(4 - 2 * fold, 0, -3 * fold);
+            rig.JointedLeg(shoulder, elbow, wrist, pad, tip, true, 7, 5.2f, 4.2f, 5, 4.7f);
         }
         foreach (float side in new[] { 1f, -1f })
         {
@@ -126,9 +194,23 @@ sealed class RabbitRig : AnimalRig
         float angle = .13f + fold * 1.16f + sway;
         V3 root = rig.H(-2, side * 7, 10);
         V3 mid = rig.H(-2 - 23 * size * sin(angle), side * 10, 10 + 23 * size * cos(angle));
-        float bend = angle + .23f * fold + sway;
-        V3 tip = mid + (rig.Up * cos(bend) - rig.Forward * sin(bend) + rig.Left * (.19f * side)) * (22 * size * rig.HeadScale);
+        // The tip catches up after a landing. Shorten the folded ear during a roll.
+        float bend = .13f + clamp01(pose.earSwing + pose.tuck) * 1.39f + 2 * sway;
+        float length = size * rig.HeadScale * (1 - .66f * pose.tuck);
+        V3 upper = mid + (rig.Up * cos(angle) - rig.Forward * sin(angle) + rig.Left * (.19f * side)) * (11 * length);
+        V3 tip = upper + (rig.Up * cos(bend) - rig.Forward * sin(bend) + rig.Left * (.19f * side)) * (11 * length);
+        // Studio crops the top 25 canvas units. With both size sliders at
+        // maximum, keep the same ear curve and leave room for its outline.
+        float highest = max(rig.Flat(mid).y, max(rig.Flat(upper).y, rig.Flat(tip).y));
+        const float limit = Rig.CanvasH - 25 - 12;
+        if (highest > limit)
+        {
+            float start = rig.Flat(root).y;
+            float fit = clamp01((limit - start) / max(1, highest - start));
+            mid = V3.Mix(root, mid, fit); upper = V3.Mix(root, upper, fit); tip = V3.Mix(root, tip, fit);
+        }
         rig.Add(root, 5.5f, mid, 7.3f, Part.ear, 5, rig.Forward, 0, .5f, side);
-        rig.Add(mid, 7.3f, tip, 4, Part.ear, 3, rig.Forward, .5f, 1, side);
+        rig.Add(mid, 7.3f, upper, 6.3f, Part.ear, 3, rig.Forward, .5f, .75f, side);
+        rig.Add(upper, 6.3f, tip, 4, Part.ear, 2, rig.Forward, .75f, 1, side);
     }
 }

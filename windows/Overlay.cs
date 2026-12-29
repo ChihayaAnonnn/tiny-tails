@@ -71,9 +71,9 @@ sealed class PetPainter : IDisposable
 
     public PetFrame Draw(IntPtr hwnd, Animator a, Style style, int w, int h, float scale,
         float ox, float oy, float alpha, bool bones = false, bool cacheIdle = true,
-        List<Spark> sparks = null, Renderer.Composition.Layout? layout = null)
+        List<Spark> sparks = null, Renderer.Composition.Layout? layout = null, RigFrame frame = null)
     {
-        var frame = Still.Build(a, style);
+        frame ??= Still.Build(a, style);
         bool picture = style.animal == Animal.picture;
         bool extras = picture || bones || Effects.Active(a);
         bool reuse = false;
@@ -105,8 +105,8 @@ sealed class PetLayer : Layer
 {
     readonly PetPainter painter = new();
 
-    public PetFrame Draw(Animator a, Style style, int w, int h, float scale, float ox, float oy, float alpha)
-        => painter.Draw(Handle, a, style, w, h, scale, ox, oy, alpha);
+    public PetFrame Draw(Animator a, Style style, int w, int h, float scale, float ox, float oy, float alpha,
+        RigFrame frame = null) => painter.Draw(Handle, a, style, w, h, scale, ox, oy, alpha, frame: frame);
 
     public override void Hide()
     {
@@ -306,7 +306,7 @@ sealed class Overlay
                 fade += ((typing || away ? 0 : 1) - fade) * (1 - Math.Exp(-10 * dt));
                 double alpha = fade * model.set.opacity;
                 trace?.StartStep();
-                power.Step(dt, style, follower, alpha);
+                var frame = power.Step(dt, style, follower, alpha);
                 trace?.FinishStep();
                 bool quiet = power.Empty && follower.idle > 1.5 && M.hypot(follower.pos.x - was.x, follower.pos.y - was.y) < 0.05 && !yarn.Moving;
                 bool hidden = fade <= 0.01 && script == null;
@@ -322,7 +322,7 @@ sealed class Overlay
                     int left = (int)Math.Floor(x0), bottom = (int)Math.Ceiling(y0);
                     int w = (int)Math.Ceiling(Rig.CanvasW * size) + 1, h = (int)Math.Ceiling(Rig.CanvasH * size) + 1;
                     var result = win.Draw(follower.anim, style, w, h, (float)z, (float)((left - x0) / z),
-                        (float)((y0 - bottom) / z), (float)alpha);
+                        (float)((y0 - bottom) / z), (float)alpha, frame);
                     trace?.PetDrawn(result);
                     power.Present(style, follower, S, alpha, win, trace);
                     trace?.FinishEffects();
@@ -355,12 +355,14 @@ sealed class PowerLayer : IDisposable
     public void Clear() { powers.Clear(); Hide(); }
     void Hide() { if (showing) win.Show(false); showing = false; }
 
-    public void Step(double dt, Style style, Follower f, double alpha)
+    public RigFrame Step(double dt, Style style, Follower f, double alpha)
     {
-        if (disabled) return;
-        if (alpha <= .01) { Clear(); return; }
-        powers.Step((float)dt, style, new((float)f.pos.x, (float)f.pos.y), (float)(f.size * f.shrink), f.anim, f.cue, quiet: alpha < .5);
+        if (disabled) return null;
+        if (alpha <= .01) { Clear(); return null; }
+        var frame = powers.Step((float)dt, style, new((float)f.pos.x, (float)f.pos.y),
+            (float)(f.size * f.shrink), f.anim, f.cue, quiet: alpha < .5);
         if (Empty) Hide();
+        return frame;
     }
 
     public void Present(Style style, Follower f, double scale, double alpha, Layer animal, FrameTrace trace = null)

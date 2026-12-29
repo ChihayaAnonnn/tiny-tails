@@ -27,7 +27,9 @@ abstract class AnimalRig
     public virtual float CadenceScale => 1;
     public virtual float MovementRate => 34;
     public virtual float EarResponse => .5f;
+    public virtual TailMotion CreateTailMotion() => null;
     public virtual bool ShouldResetPhase(Act previous, Act next, bool restart) => false;
+    public virtual bool ShouldMirrorTail(Act act) => act is Act.sit or Act.loading or Act.sleep;
 
     public virtual Pose Rest(float time) => Pose.Rest;
     public virtual void FinishPose(ref Pose p, Act act, float time) { }
@@ -91,6 +93,58 @@ abstract class AnimalRig
         p.fl = new V3(35, 6, 5); p.fr = new V3(35, -6, 5); p.tailUp = 1.2f; p.tailCurl = 0.1f;
     }
 
+    public virtual void Tap(ref Pose p, Act act, float elapsed)
+    {
+        bool both = act == Act.bothPaws;
+        if (elapsed < .07f)
+        {
+            p.squash = .07f;
+            if (both)
+            {
+                p.lift = 9; p.fl = new V3(29, 6, 26); p.fr = new V3(29, -6, 26);
+                p.chest.z += 6; p.head.z += 5;
+            }
+            else
+            {
+                p.chest.z += 4; p.head += new V3(-2, 0, 4);
+                if (act == Act.leftPaw) p.fl = new V3(25, 7, 32);
+                else p.fr = new V3(25, -7, 32);
+            }
+        }
+        else if (elapsed < .3f)
+        {
+            p.chest = new V3(16, 0, 26); p.head = new V3(28, 0, 45); p.headPitch = .05f;
+            if (both || act == Act.leftPaw) p.fl = new V3(32, 4, 5);
+            if (both || act == Act.rightPaw) p.fr = new V3(32, -4, 5);
+            p.tailUp = 1.5f; p.squash = both ? -.12f : -.07f;
+        }
+    }
+
+    public virtual void Purr(ref Pose p, float time, float phase)
+    {
+        p.head.y = sin(time * 40) * .5f; p.hip.y = -sin(time * 40) * .5f; p.headPitch = .22f;
+        p.fl += Pose.Stride(phase, 3, 4); p.hr += Pose.Stride(phase, 3, 4);
+        p.fr += Pose.Stride(phase + .5f, 3, 4); p.hl += Pose.Stride(phase + .5f, 3, 4);
+    }
+
+    public virtual void Tumble(ref Pose p, float time, float side)
+    {
+        float k = sin(time * 9) * 1.5f;
+        p.rollX = PI * .9f; p.lift = 2;
+        p.hip = new V3(-16, 0, 33); p.chest = new V3(12, 0, 34); p.head = new V3(34, 0, 37);
+        p.headPitch = -.85f; p.headYaw = .35f * side;
+        p.fl = new V3(14 + k, 8, 1); p.fr = new V3(10 - k, -8, 1);
+        p.hl = new V3(-20 - k, 8, 1); p.hr = new V3(-16 + k, -8, 1);
+        p.tailUp = 0; p.tailCurl = .02f;
+    }
+
+    // Return the waist point used by the Studio spine guide.
+    public virtual V3 Torso(Rig rig, float hipRadius, float chestRadius, V3 dorsal)
+    {
+        rig.Add(rig.pose.hip, hipRadius, rig.pose.chest, chestRadius, Part.body, 0, dorsal);
+        return V3.Mix(rig.pose.hip, rig.pose.chest, .5f);
+    }
+
     public virtual void Muzzle(Rig rig) { }
     public virtual void Ear(Rig rig, float side, float size, float time) => rig.PointedEar(side, size);
     public virtual void Legs(Rig rig) => rig.StandardLegs();
@@ -98,10 +152,4 @@ abstract class AnimalRig
     public virtual float ShadowScale(in Pose pose) => 1;
 }
 
-sealed class CatRig : AnimalRig { }
 sealed class PictureRig : AnimalRig { }
-
-sealed class FoxRig : AnimalRig
-{
-    public override void Muzzle(Rig rig) => rig.Muzzle(10, 23, -7, 3.2f, 5);
-}

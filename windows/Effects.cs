@@ -44,11 +44,12 @@ static class Effects
             case Act.leftPaw: case Act.rightPaw: case Act.bothPaws:
             {
                 float k = (t - 0.09f) / 0.3f; if (k <= 0 || k >= 1) break;
+                var paw = f.Paw(a.act);
                 double way = Math.Atan2(Math.Sin(a.heading) * 0.42, Math.Cos(a.heading));
                 for (int i = -2; i <= 2; i++)
                 {
                     double q = way + i * 0.5; float r0 = 9 + 7 * k, r1 = r0 + 7 * (1 - k * 0.6f), ux = Cos(q), uy = Sin(q) * 0.75f;
-                    Line(g, new[] { new PointF(f.paw.x + ux * r0, f.paw.y + uy * r0), new PointF(f.paw.x + ux * r1, f.paw.y + uy * r1) }, Grey(0.1, 1 - k), 1.7f, Fade(White, 0.8 * (1 - k)));
+                    Line(g, new[] { new PointF(paw.x + ux * r0, paw.y + uy * r0), new PointF(paw.x + ux * r1, paw.y + uy * r1) }, Grey(0.1, 1 - k), 1.7f, Fade(White, 0.8 * (1 - k)));
                 }
                 break;
             }
@@ -96,12 +97,14 @@ static class Effects
         }
         if (!bones) return;
         var cols = new[] { "E8536B", "4FB3E0", "E8536B", "4FB3E0", "9A6BE8", "E5B437", "62D08C", "62D08C" };
-        for (int i = 0; i < f.bones.Count; i++)
+        void Guide(V2[] points, string colour)
         {
-            var col = Style.Rgb(cols[i % 8]); var pts = f.bones[i].Select(p => new PointF(p.x, p.y)).ToArray();
+            var col = Style.Rgb(colour); var pts = points.Select(p => new PointF(p.x, p.y)).ToArray();
             Line(g, pts, col, 1.3f, null);
             using (var p = new Pen(col, 0.7f)) foreach (var q in pts) { g.FillEllipse(Brushes.White, q.X - 1.5f, q.Y - 1.5f, 3, 3); g.DrawEllipse(p, q.X - 1.5f, q.Y - 1.5f, 3, 3); }
         }
+        for (int i = 0; i < f.bones.Count; i++) Guide(f.bones[i], cols[i % 8]);
+        if (f.cape != null) Guide(f.cape, "22B8C9");
     }
 
     static Pen Round(Color c, float w) => new Pen(c, w) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };

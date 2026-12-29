@@ -25,12 +25,26 @@ sealed class RigFrame
 {
     public List<Prim> prims = new List<Prim>(80);
     public Uniforms u;
-    public V2 head, earTop, paw;
+    public V2 head, earTop, mouth, footing;
     public List<V2[]> bones = new List<V2[]>();
+    public V2[] cape;
+    public V2 TailTip => bones[4][^1];
+    public V2 Hem => cape == null ? TailTip : cape[^1];
+    public V2 Chest => bones[5][2];
+    public V2 Hip => bones[5][0];
+    public V2 HindFeet => Midpoint(bones[2][^1], bones[3][^1]);
+    public V2 EarTip(bool left) => bones[left ? 6 : 7][^1];
+    public V2 Paw(Act act) => act switch
+    {
+        Act.leftPaw => bones[0][^1],
+        Act.rightPaw => bones[1][^1],
+        _ => Midpoint(bones[0][^1], bones[1][^1])
+    };
+    static V2 Midpoint(V2 a, V2 b) => new V2((a.x + b.x) * .5f, (a.y + b.y) * .5f);
 }
 
 /// Canvas: 240 x 220 units, ground point of the cat at (120, 58), y up.
-sealed class Rig
+sealed partial class Rig
 {
     public const float CanvasW = 240, CanvasH = 220, OriginX = 120, OriginY = 58;
     const float camS = 0.42f, camC = 0.9075f;       // camera looks down about 25 degrees
@@ -39,14 +53,16 @@ sealed class Rig
     readonly RigFrame o = new RigFrame();
     internal readonly Pose pose;
     internal readonly bool rolling;
+    internal readonly TailMotion tailMotion;
     readonly float ch, sh, cx, sx, cy, sy;
     internal V3 Forward { get; private set; }
     internal V3 Left { get; private set; }
     internal V3 Up { get; private set; }
     internal float HeadScale { get; private set; }
 
-    Rig(Pose p, float heading)
+    Rig(Pose p, float heading, TailMotion tailMotion = null)
     {
+        this.tailMotion = tailMotion;
         pose = p; ch = cos(heading); sh = sin(heading); cx = cos(p.rollX); sx = sin(p.rollX); cy = cos(p.rollY); sy = sin(p.rollY);
         rolling = abs(p.rollX) > 0.01f || abs(p.rollY) > 0.01f;
     }
@@ -64,6 +80,15 @@ sealed class Rig
     internal V2 Flat(V3 p) { var q = Proj(World(p)); return new V2(q.x, q.y); }
     internal V3 H(float f, float l, float u) => pose.head + (Forward * f + Left * l + Up * u) * HeadScale;
     internal void Guide(V2[] points) => o.bones.Add(points);
+
+    internal V3 ArchedTorso(float hipRadius, float chestRadius, V3 dorsal, float arch, float waistScale)
+    {
+        var waist = V3.Mix(pose.hip, pose.chest, .5f) + dorsal * arch;
+        float radius = waistScale * (hipRadius + chestRadius);
+        Add(pose.hip, hipRadius, waist, radius, Part.body, 0, dorsal, 0, .5f);
+        Add(waist, radius, pose.chest, chestRadius, Part.body, 3, dorsal, .5f, 1);
+        return waist;
+    }
 
     internal void Add(V3 a, float ra, V3 b, float rb, Part part, float k, V3? up = null, float t0 = 0, float t1 = 1, float side = 0)
     {
@@ -111,8 +136,12 @@ sealed class Rig
         o.bones.Add(points);
     }
 
-    internal void Muzzle(float baseRadius, float reach, float height, float tipRadius, float blend) =>
-        Add(H(8, 0, -6), baseRadius * HeadScale, H(reach, 0, height), tipRadius * HeadScale, Part.muzzle, blend, Up);
+    internal void Muzzle(float baseRadius, float reach, float height, float tipRadius, float blend)
+    {
+        var tip = H(reach, 0, height);
+        Add(H(8, 0, -6), baseRadius * HeadScale, tip, tipRadius * HeadScale, Part.muzzle, blend, Up);
+        o.mouth = Flat(tip);
+    }
 
     internal void PointedEar(float side, float size)
     {
@@ -120,7 +149,8 @@ sealed class Rig
         float back = pose.earBack;
         float tall = (24 - 6 * back) * size * (1 - pose.tuck * .55f);
         var mid = H(-2.5f - 4 * back, side * (11 + 2 * back), 9 + tall * .5f);
-        var tip = H(-4 - 11 * back, side * (13 + 6 * back), 9 + tall);
+        float swing = clamp(pose.earSwing - side * pose.headRoll, -.2f, 1);
+        var tip = H(-4 - 4 * back - 7 * swing, side * (13 + 4 * back + 2 * swing), 9 + tall);
         Add(H(-2, side * 9, 7), 10.5f, mid, 6.9f, Part.ear, 6, Forward, 0, .5f, side);
         Add(mid, 6.9f, tip, 1.5f + pose.tuck * 3, Part.ear, 5, Forward, .5f, 1, side);
     }
@@ -152,7 +182,9 @@ sealed class Rig
         float Rad(float t) => 5.2f - 2.2f * t + (s.fluff - 1) * 4.2f * sin(PI * min(1, 0.12f + t * 0.86f)) + (t == 0 ? 0.8f : 0);
         for (int i = 0; i < n; i++)
         {
-            var q = tp + new V3(-cos(el) * cos(sd), cos(el) * sin(sd), sin(el)) * seg;
+            var (sway, rise) = tailMotion?.Bend((i + .5f) / n, max(1, seg * n)) ?? default;
+            float up = TailUnderCape(el + rise * .48f, i * seg), side = sd + sway * .72f;
+            var q = tp + new V3(-cos(up) * cos(side), cos(up) * sin(side), sin(up)) * seg;
             if (!rolling) q.z = max(q.z, 4.5f);
             float t0 = (float)i / n, t1 = (float)(i + 1) / n;
             Add(tp, Rad(t0), q, Rad(t1), Part.tail, i == 0 ? 7 : 1.5f, new V3(-1, 0, 0), t0, t1);
@@ -167,22 +199,26 @@ sealed class Rig
     public static RigFrame Build(Animator a, Style s, float spinner, float shadow = 1, Func<Pose, Pose> tweak = null)
     {
         System.Diagnostics.Debug.Assert(a.Species == s.animal);
-        var rig = new Rig(tweak == null ? a.pose : tweak(a.pose), a.heading + a.spin);
-        return rig.Run(a.Strategy, s, a.eyes, spinner, a.time, shadow, a.wind);
+        var pose = a.pose;
+        if (a.act == Act.bothPaws && s.animal != Animal.picture)
+            HeroMoves.Strike(ref pose, s.hero, a.t, a.viewSide);
+        var rig = new Rig(tweak == null ? pose : tweak(pose), a.heading + a.spin, a.Tail);
+        return rig.Run(a.Strategy, s, a.eyes, spinner, a.time, shadow, a.wind, a.cape);
     }
 
     // A manually supplied pose has no Animator to cache the strategy.
     public static RigFrame Build(Pose pose, Style s, float heading, EyeMode eyes, float spinner,
         float time, float shadow = 1, float wind = 0) =>
-        new Rig(pose, heading).Run(RigRegistry.For(s.animal), s, eyes, spinner, time, shadow, wind);
+        new Rig(pose, heading).Run(RigRegistry.For(s.animal), s, eyes, spinner, time, shadow, wind,
+            new CapeMotion { phase = time * (4 + 13 * wind) });
 
-    RigFrame Run(AnimalRig strategy, Style s, EyeMode eyes, float spinner, float time, float shadow, float wind)
+    RigFrame Run(AnimalRig strategy, Style s, EyeMode eyes, float spinner, float time, float shadow, float wind, CapeMotion cape)
     {
         // Torso
         var axis = (pose.chest - pose.hip).Unit;
         var dorsal = (new V3(-axis.z, 0, axis.x) + new V3(0, 0, 0.001f)).Unit;
         float hr = pose.hipR * s.chub, cr = pose.chestR * s.chub;
-        Add(pose.hip, hr, pose.chest, cr, Part.body, 0, dorsal);
+        var waist = strategy.Torso(this, hr, cr, dorsal);
 
         // Head frame
         float cyaw = cos(pose.headYaw), syaw = sin(pose.headYaw), cp = cos(pose.headPitch), sp = sin(pose.headPitch), cr2 = cos(pose.headRoll), sr = sin(pose.headRoll);
@@ -195,6 +231,7 @@ sealed class Rig
         Add(pose.chest, cr * 0.92f, neckEnd, 13 * HeadScale, Part.neck, 9, dorsal);
         float R = 19 * HeadScale;
         Add(H(-1.5f, 0, 2), 18 * HeadScale, H(3, 0, -3), 16 * HeadScale, Part.head, 8, Up);
+        o.mouth = Flat(H(17, 0, -8));
         strategy.Muzzle(this);
 
         int firstEar = o.prims.Count;
@@ -204,6 +241,9 @@ sealed class Rig
         int afterEars = o.prims.Count;
 
         strategy.Legs(this);
+        var planted = World(pose.hl.z <= pose.hr.z ? pose.hl : pose.hr);
+        o.footing = new V2(OriginX + planted.x, OriginY + camS * planted.y);
+        capeWind = s.accessory == Accessory.cape ? wind : 0;
         var tail = strategy.Tail(this, s, time);
 
         // Accessories
@@ -222,30 +262,7 @@ sealed class Rig
         }
         else if (s.accessory == Accessory.cape)
         {
-            // Three overlapping strands, anchored at the shoulders and lifted by the gait.
-            var rear = (pose.hip - pose.chest).Unit;
-            var neck = V3.Mix(pose.chest, pose.head, .3f);
-            for (int y = -1; y <= 1; y++)
-            {
-                float flap = sin(time * (4 + 13 * wind) + y * 1.3f) * (.6f + 4.4f * wind);
-                var a = neck + new V3(-3, y * 7, 3);
-                var b = V3.Mix(pose.chest, pose.hip, .55f) + dorsal * (hr + 1.5f + 5 * wind) + new V3(0, y * 9, flap * .4f);
-                var c = pose.hip + dorsal * (hr + .5f + 9 * wind) + rear * (6 + 10 * wind) + new V3(0, y * 12, flap);
-                var d = c + V3.Mix(new V3(-5, y * 2, -14), new V3(-19, y * 3, 3 - flap * 1.7f), wind);
-                if (!rolling) { c.z = max(c.z, 7); d.z = max(d.z, 5); }
-                Add(a, 5, b, 5.5f, Part.acc, 3); Add(b, 5.5f, c, 6, Part.acc, 3); Add(c, 6, d, 5, Part.acc, 3);
-            }
-            var f = (pose.head - pose.chest).Unit;
-            var fw = new V3(f.z + .001f, 0, -f.x).Unit;
-            float r = 12.4f * max(s.chub, HeadScale);
-            var collar = V3.Mix(pose.chest, pose.head, .4f);
-            var prev = collar + fw * (r * .9f);
-            for (int i = 1; i <= 10; i++)
-            {
-                float angle = i / 10f * 2 * PI;
-                var q = collar + (fw * (.9f * cos(angle)) + new V3(0, sin(angle), 0)) * r;
-                Add(prev, 2.8f, q, 2.8f, Part.acc, 0); prev = q;
-            }
+            Cape(s, waist, dorsal, hr, cr, wind, cape);
         }
         else if (s.accessory == Accessory.santa)
         {
@@ -269,9 +286,8 @@ sealed class Rig
         o.u.p3 = new V4(0.17f * shadow, s.pupilSize, (int)s.animal, 0);
         o.u.view.z = o.prims.Count; o.u.view.w = time;
         o.head = new V2(hc.x, hc.y); o.earTop = new V2(hc.x, hc.y + R);
-        o.paw = Flat(V3.Mix(pose.fl, pose.fr, clamp01((pose.fr.x - pose.fl.x) / 12 + 0.5f)) + new V3(5, 0, -4));
         o.bones.Add(tail);
-        o.bones.Add(new[] { Flat(pose.hip), Flat(V3.Mix(pose.hip, pose.chest, 0.5f)), Flat(pose.chest), Flat(neckEnd), Flat(pose.head) });
+        o.bones.Add(new[] { Flat(pose.hip), Flat(waist), Flat(pose.chest), Flat(neckEnd), Flat(pose.head) });
         EarGuide(firstEar, secondEar);
         EarGuide(secondEar, afterEars);
         return o;

@@ -53,11 +53,13 @@ TinyTails 基于 [brocketdesign 的 Cat Cursor](https://github.com/brocketdesign
 
 ![内置的 12 个角色](docs/characters.png)
 
-## 6 位超级英雄（目前仅限 Mac）
+## 6 位超级英雄
 
 ![Voltpaw、Emberfox、Frostbun、Bouldor、Duskclaw 和 Novahound](docs/heroes.png)
 
 快速移动鼠标或点击，就能看到它们分别召唤闪电、火焰、冰霜、地震、暗影烟雾和星光。你可以在 **样式** 一栏的末尾找到这 6 位英雄，也可以给自己的角色披上披风、穿上英雄服，或赋予它一项超能力。
+
+在 Windows 上，按鼠标中键或在 Studio 里选择 **双爪**，就能触发当前超能力的专属动作。打开 **显示骨骼** 可以观察四肢、耳尖、尾巴和披风的运动。
 
 [看看它们如何施展超能力](https://www.youtube.com/shorts/15-0VEQwVsY)
 

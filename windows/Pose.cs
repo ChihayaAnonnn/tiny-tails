@@ -82,6 +82,8 @@ struct Pose
 sealed class Animator
 {
     internal AnimalRig Strategy { get; private set; } = RigRegistry.For(Animal.cat);
+    internal TailMotion Tail { get; private set; }
+    internal CapeMotion cape;
 
     public Animal Species
     {
@@ -94,6 +96,8 @@ sealed class Animator
             phase = 0;
             motion = default;
             pose = target();
+            Tail = Strategy.CreateTailMotion();
+            cape = default;
         }
     }
     public Act act = Act.idle;
@@ -130,7 +134,13 @@ sealed class Animator
     }
     float Cadence => gait * Strategy.CadenceScale;
 
-    public void seek(float x) { t = x; toyTime = x; toyShow = act == Act.play ? 1 : 0; time = x; phase = x * Cadence; rollAngle = x * rollSpeed; wind = WindTarget; pose = target(); motion = default; }
+    public void seek(float x)
+    {
+        t = x; toyTime = x; toyShow = act == Act.play ? 1 : 0; time = x; phase = x * Cadence;
+        rollAngle = x * rollSpeed; wind = WindTarget; pose = target(); motion = default;
+        Tail?.Reset(pose, heading + spin);
+        cape = new CapeMotion { phase = time * (4 + 13 * wind) };
+    }
 
     float WindTarget => act switch { Act.run => 1, Act.walk or Act.drag => .45f, Act.fall => .7f, _ => 0 };
 
@@ -139,7 +149,8 @@ sealed class Animator
         time += dt;
         wind += (WindTarget - wind) * (1 - MathF.Exp(-7 * dt));
         // While the button is held, freeze the tap at the moment of contact.
-        if (held && (act == Act.leftPaw || act == Act.rightPaw || act == Act.bothPaws) && t > 0.16f) t = 0.16f; else t += dt;
+        t += dt;
+        if (held && act is Act.leftPaw or Act.rightPaw or Act.bothPaws) t = min(t, .16f);
         if (act.Duration() is float d && t > d) t = d;
         if (act == Act.play) toyTime = t;
         toyShow += ((act == Act.play ? 1 : 0) - toyShow) * (1 - (float)Math.Exp(-(act == Act.play ? 9 : 16) * dt));
@@ -164,6 +175,8 @@ sealed class Animator
         pose.squash = clamp(pose.squash, -0.22f, 0.2f); pose.eyeOpen = clamp01(pose.eyeOpen); pose.mouth = max(0, pose.mouth); pose.tuck = clamp01(pose.tuck);
         pose.earBack = clamp(pose.earBack, -0.15f, 1);
         if (act != Act.roll) { pose.tailUp = max(-0.35f, pose.tailUp); pose.tailCurl = max(-0.12f, pose.tailCurl); }
+        Tail?.Step(pose, heading + spin, dt);
+        cape.Step(dt, heading + spin, motion.chest.z + motion.lift, push, wind);
     }
 
     public EyeMode eyes
@@ -184,7 +197,7 @@ sealed class Animator
     }
     /// Extra turn on top of the heading (spinning, turning while purring).
     public float spin => act == Act.purr ? smooth(t / 2) * 2 * PI : act == Act.fall ? smooth(t / 0.8f) * 4 * PI : 0;
-    float viewSide => cos(heading) <= 0 ? 1 : -1;
+    internal float viewSide => cos(heading) <= 0 ? 1 : -1;
 
     Pose target()
     {
@@ -216,49 +229,30 @@ sealed class Animator
                 Strategy.Move(ref p, phase, Act.run);
                 p.head.z += 4;
             } else if (t < 2.15f) {
-                float k = sin(time * 9) * 1.5f;
-                p.rollX = PI * 0.9f; p.lift = 2;
-                p.hip = new V3(-16, 0, 33); p.chest = new V3(12, 0, 34); p.head = new V3(34, 0, 37); p.headPitch = -0.85f; p.headYaw = 0.35f * viewSide;
-                p.fl = new V3(14 + k, 8, 1); p.fr = new V3(10 - k, -8, 1); p.hl = new V3(-20 - k, 8, 1); p.hr = new V3(-16 + k, -8, 1);
-                p.tailUp = 0; p.tailCurl = 0.02f;
+                Strategy.Tumble(ref p, time, viewSide);
             } else { Strategy.Loaf(ref p, time); p.head.z += 8; }
         break;
         }
 
         switch (act) {
         case Act.leftPaw: case Act.rightPaw: case Act.bothPaws:
-            bool both = act == Act.bothPaws; float hit = 0.07f;
-            if (t < hit) {   // lift the paw
-                var up = new V3(25, 0, 32);
-                p.squash = 0.07f;
-                if (both) { p.lift = 9; p.fl = up + new V3(4, 6, -6); p.fr = up + new V3(4, -6, -6); p.chest.z += 6; p.head += new V3(0, 0, 5); }
-                else {
-                    p.chest += new V3(0, 0, 4); p.head += new V3(-2, 0, 4);
-                    if (act == Act.leftPaw) { p.fl = up + new V3(0, 7, 0); } else { p.fr = up + new V3(0, -7, 0); }
-                }
-            } else if (t < 0.3f) {   // and slap it down on the pointer
-                p.chest = new V3(16, 0, 26); p.head = new V3(28, 0, 45); p.headPitch = 0.05f;
-                if (both || act == Act.leftPaw) { p.fl = new V3(32, 4, 5); }
-                if (both || act == Act.rightPaw) { p.fr = new V3(32, -4, 5); }
-                p.tailUp = 1.5f; p.squash = both ? -0.12f : -0.07f;
-            }
+            Strategy.Tap(ref p, act, t);
         break; case Act.meow:
             float k = smooth(t / 0.12f) * (1 - smooth((t - 0.8f) / 0.25f));
             p.squash = 0.07f * k; p.headPitch = 0.24f + 0.3f * k; p.head.z += 3 * k; p.mouth = k; p.earBack = 0.35f * k;
         break; case Act.purr:
-            p.head.y = sin(time * 40) * 0.5f; p.hip.y = -sin(time * 40) * 0.5f; p.headPitch = 0.22f;
-            float f = phase * 1;
-            p.fl += Pose.Stride(f, 3, 4); p.hr += Pose.Stride(f, 3, 4); p.fr += Pose.Stride(f + 0.5f, 3, 4); p.hl += Pose.Stride(f + 0.5f, 3, 4);
+            Strategy.Purr(ref p, time, phase);
         break; default: break;
         }
 
         // At rest, look towards the person at the screen, and keep the resting tail on the visible side.
         float look = wrapAngle(-PI / 2 - heading);
         switch (act) {
-        case Act.sit: case Act.loading: case Act.sleep: p.headYaw = max(-0.5f, min(0.5f, look)); p.tailSide *= viewSide; p.tailSideCurl *= viewSide;
+        case Act.sit: case Act.loading: case Act.sleep: p.headYaw = max(-0.5f, min(0.5f, look));
         break; case Act.idle: p.headYaw = max(-0.25f, min(0.25f, look));
         break; default: break;
         }
+        if (Strategy.ShouldMirrorTail(act)) { p.tailSide *= viewSide; p.tailSideCurl *= viewSide; }
         if (act == Act.idle || act == Act.walk || act == Act.run) {
             float lean = push * 6, bend = max(-1, min(1, turnRate * 0.09f));
             p.chest.x -= lean * 0.4f; p.head.x -= lean; p.head.z -= abs(lean) * 0.3f; p.hip.z -= max(0, -lean) * 0.6f; p.earBack += max(0, push) * Strategy.EarResponse;

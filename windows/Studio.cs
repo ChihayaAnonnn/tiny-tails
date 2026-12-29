@@ -173,11 +173,11 @@ sealed partial class Studio : UI.FluentWindow
         var s = model.Current;
         float speed = anim.act == Act.run ? 420 : 0;
         var drift = Rig.ProjectGround(-M.cos(anim.heading) * speed, -M.sin(anim.heading) * speed);
-        powers.Step(dt, s, new(Rig.OriginX, Rig.OriginY), 1, anim, previewCue, new(drift.x, drift.y));
+        var frame = powers.Step(dt, s, new(Rig.OriginX, Rig.OriginY), 1, anim, previewCue, new(drift.x, drift.y));
         previewCue = null;
         var sparks = powers.Empty ? null : powers.Sparks(s, 1);
         var result = preview.Draw(source.Handle, anim, s, w, h, w / (float)Rig.CanvasW, 0, 0, 1,
-            bones, !foreground, sparks, layout);
+            bones, !foreground, sparks, layout, frame);
         if (result != PetFrame.Dropped)
         {
             previewVisible = true;
@@ -209,6 +209,11 @@ sealed partial class Studio : UI.FluentWindow
     {
         var s = model.Current;
         anim.Species = s.animal;
+        var strike = moves[Act.bothPaws];
+        string hint = Act.bothPaws.Label();
+        if (s.hero != Power.none && s.animal != Animal.picture) hint += " · " + L("power." + s.hero);
+        strike.ToolTip = hint;
+        AutomationProperties.SetHelpText(strike, hint);
         power.IsChecked = model.set.enabled; power.Words.Text = L(model.set.enabled ? "state.on" : "state.off"); power.Redraw();
         foreach (var b in looks) { bool on = (string)b.Tag == "yarn" == Toy.Yarn(model); var f = (Border)b.Content; f.Background = on ? Brushes.White : Brushes.Transparent; f.Child.InvalidateVisual(); AutomationProperties.SetName(b, L("look.title") + ": " + L("look." + b.Tag)); AutomationProperties.SetItemStatus(b, on ? L("state.on") : ""); }
         delete.Visibility = s.IsBuiltin ? Visibility.Collapsed : Visibility.Visible; bone.IsEnabled = s.animal != Animal.picture;

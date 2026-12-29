@@ -74,7 +74,7 @@ float4 shade(float2 at) {
             if (part == 1) m = smoothstep(.0, .1, -dorsal - .15);
             if (part == 7) m = 1;
             if (part == 4 || part == 6) m = smoothstep(.72, .76, T);
-            if (part == 9) m = smoothstep(.74, .76, T);
+            if (part == 9) m = u.p3.z == 1 ? smoothstep(.61, .64, T) : smoothstep(.74, .76, T);
             if (part == 2 && hh > 0 && f > 0) m = max(smoothstep(.0, .06, .50 - length(float2(l * .95, uu + .52))), smoothstep(0.0, .03, .10 - abs(l) - max(0.0, uu) * .12) * step(uu, .7) * step(-.5, uu) * (u.p3.z == 1 ? 0.0 : 1.0));
             if (part == 12) m = step(dorsal, .25);
         } else if (pat == 3) {
@@ -110,7 +110,10 @@ float4 shade(float2 at) {
             float ac = part == 7 ? 1.0 : (part == 4 || part == 6) ? smoothstep(.70, .74, T) : part == 0 ? 1 - smoothstep(.055, .075, abs(T - .30)) : 0.0;
             col = lerp(col, u.acc.rgb, ac);
         }
-        if (u.p3.z == 1 && part == 7 && pat < 6) col = u.inner.rgb;                       // fox socks
+        if (u.p3.z == 1 && pat < 6) {                                          // fox socks
+            if (part == 7) col = u.inner.rgb;
+            if (part == 4 || part == 6) col = lerp(col, u.inner.rgb, smoothstep(.64, .71, T));
+        }
         if (u.p3.z == 3 && part == 12) col = u.fur2.rgb;                       // bear muzzle
         if (u.p3.z == 3 && pat < 6) {                                        // bear paws
             float pad = part == 7 ? 1.0 : (part == 4 || part == 6) ? smoothstep(.68, .91, T) : 0.0;
