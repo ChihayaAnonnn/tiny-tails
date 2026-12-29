@@ -151,7 +151,6 @@ sealed partial class Studio : UI.FluentWindow
         float dt = last == TimeSpan.Zero ? 1 / 60f : M.clamp((float)(now - last).TotalSeconds, 0.001f, 0.05f); last = now;
         // Replay only on the stage. Sound belongs to the button press, not the loop.
         if (anim.finished) { anim.play(act, true); previewCue = act; }
-        anim.bunny = model.Current.animal == Animal.bunny;
         anim.gait = act == Act.run ? 2.7f : 1.5f; anim.step(dt);
         // Use the actual nested Viewbox transform, including the workspace scale and DPI.
         var source = System.Windows.Interop.HwndSource.FromVisual(stage) as System.Windows.Interop.HwndSource;
@@ -208,7 +207,9 @@ sealed partial class Studio : UI.FluentWindow
 
     void Refresh()
     {
-        var s = model.Current; power.IsChecked = model.set.enabled; power.Words.Text = L(model.set.enabled ? "state.on" : "state.off"); power.Redraw();
+        var s = model.Current;
+        anim.Species = s.animal;
+        power.IsChecked = model.set.enabled; power.Words.Text = L(model.set.enabled ? "state.on" : "state.off"); power.Redraw();
         foreach (var b in looks) { bool on = (string)b.Tag == "yarn" == Toy.Yarn(model); var f = (Border)b.Content; f.Background = on ? Brushes.White : Brushes.Transparent; f.Child.InvalidateVisual(); AutomationProperties.SetName(b, L("look.title") + ": " + L("look." + b.Tag)); AutomationProperties.SetItemStatus(b, on ? L("state.on") : ""); }
         delete.Visibility = s.IsBuiltin ? Visibility.Collapsed : Visibility.Visible; bone.IsEnabled = s.animal != Animal.picture;
         petName.Text = s.Title; petName.ToolTip = s.Title;
@@ -547,7 +548,7 @@ sealed partial class Studio : UI.FluentWindow
     public void OpenTab(int i) => Tab(i);
     public bool PreviewLit { get; private set; }
     internal bool PreviewVisible => previewVisible;
-    internal (Act move, float time) Preview => (anim.act, anim.t);
+    internal (Act move, float time, Animal species) Preview => (anim.act, anim.t, anim.Species);
     internal void TestDelete() => delete.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
     internal UI.ContentDialog CurrentDialog => dialogs.Content as UI.ContentDialog;
     public void TestMove(Act a) => moves[a].RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));

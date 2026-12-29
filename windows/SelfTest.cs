@@ -83,10 +83,146 @@ static class SelfTest
         for (int tick = 0; tick < 150; tick++)
         {
             sitting.seek(tick / 15f);
-            var f = Rig.Build(sitting.pose, style, sitting.heading, sitting.eyes, -1, sitting.time);
+            var f = Still.Build(sitting, style);
             if (cache.Reuse(f, style, .72f, 0, 0)) reused++;
         }
         Check("seated animation redraws and reuses frames", reused > 0 && reused < 150, reused + " of 150");
+    }
+
+    static void RigStrategyTests()
+    {
+        var desktop = new Animator();
+        var studio = new Animator();
+        foreach (var species in Enum.GetValues<Animal>())
+        {
+            desktop.Species = studio.Species = species;
+            var strategy = RigRegistry.For(species);
+            Check(species + " shares the registered strategy", ReferenceEquals(desktop.Strategy, strategy) &&
+                ReferenceEquals(studio.Strategy, strategy));
+            desktop.play(Act.run, true);
+            desktop.seek(.17f);
+            var pose = desktop.pose;
+            studio.play(Act.sit, true);
+            studio.seek(.62f);
+            Check(species + " keeps desktop and preview motion independent",
+                desktop.pose.Equals(pose) && desktop.t == .17f && desktop.act == Act.run);
+        }
+
+        var cat = new Animator();
+        var fox = new Animator { Species = Animal.fox };
+        cat.play(Act.run); fox.play(Act.run);
+        cat.seek(.23f); fox.seek(.23f);
+        var foxFrame = Still.Build(fox, Style.Builtins.Single(s => s.id == "fox"));
+        Check("fox shares the running pose and adds its own muzzle", cat.pose.Equals(fox.pose) &&
+            foxFrame.prims.Count(p => p.info.x == (int)Part.muzzle) == 1 &&
+            Still.Build(cat, Style.Builtins[0]).prims.All(p => p.info.x != (int)Part.muzzle));
+
+        var rabbit = new Animator { Species = Animal.bunny };
+        rabbit.play(Act.sleep); rabbit.seek(.05f);
+        Check("rabbit sleeps without the seated transition", rabbit.pose.earBack == 1 && rabbit.pose.chest.z == 16);
+        rabbit.play(Act.wake); rabbit.seek(.05f);
+        Check("rabbit wakes from the shared curled pose", rabbit.pose.chest.z == 14 && rabbit.pose.head.x == 17);
+        rabbit.play(Act.walk);
+        Check("rabbit starts a hop at takeoff", rabbit.phase == 0);
+        rabbit.step(.03f);
+        float phase = rabbit.phase;
+        rabbit.play(Act.run);
+        Check("rabbit preserves hop phase between gaits", phase > 0 && rabbit.phase == phase);
+    }
+
+    static void RigTests()
+    {
+        static Animator Sample(Style style, Act act, float time)
+        {
+            var a = new Animator { Species = style.animal, heading = -.68f, gait = 1 };
+            a.play(act); a.seek(time);
+            return a;
+        }
+        static bool Matches(V2 point, V4 joint) => M.hypot(point.x - joint.x, point.y - joint.y) < .001f;
+        foreach (var s in Style.Builtins.Where(s => s.animal != Animal.picture))
+        {
+            var frame = Still.Build(Sample(s, Act.run, .28f), s);
+            bool aligned = true;
+            for (int i = 0; i < 2; i++)
+            {
+                var ear = frame.prims.Where(p => p.info.x == (int)Part.ear && p.info.w == (i == 0 ? 1 : -1)).ToArray();
+                var guide = frame.bones[6 + i];
+                aligned &= guide.Length == ear.Length + 2 && Matches(guide[1], ear[0].a) &&
+                    ear.Select((part, j) => Matches(guide[j + 2], part.b)).All(match => match);
+            }
+            Check(s.name + " guides follow both ears", aligned);
+            if (s.animal is Animal.bear or Animal.bunny)
+                Check(s.name + " short tail guide ends on tail", Matches(frame.bones[4][^1],
+                    frame.prims.Last(p => p.info.x == (int)(s.animal == Animal.bunny ? Part.white : Part.tail)).b));
+        }
+        var switched = Sample(Style.Builtins.Single(s => s.id == "frostbun"), Act.idle, 0);
+        switched.Species = Animal.cat;
+        switched.step(1f / 60);
+        Check("first cat frame clears the rabbit pose", Math.Abs(switched.pose.hip.z - Pose.Rest.hip.z) < .01f);
+
+        var dog = Style.Builtins.Single(s => s.id == "puppy");
+        var bear = Style.Builtins.Single(s => s.id == "bear");
+        var pup = Sample(dog, Act.idle, 0);
+        var cub = Sample(bear, Act.idle, 0);
+        Check("bear stands lower and wider than puppy", cub.pose.chest.z < pup.pose.chest.z && cub.pose.fl.y > pup.pose.fl.y);
+        Check("dog bends wrists and hocks", Still.Build(pup, dog).bones.Take(4).All(leg => leg.Length >= 5));
+        Check("bear has heel and toe joints", Still.Build(cub, bear).bones.Take(4).All(leg => leg.Length >= 5));
+        Check("puppy sits on front paws while bear lifts them", Sample(dog, Act.sit, .6f).pose.fl.z < 6 &&
+            Sample(bear, Act.sit, .6f).pose.fl.z > 18);
+        var moving = Sample(dog, Act.run, .2f);
+        moving.step(.03f);
+        var previous = moving.pose;
+        moving.Species = Animal.dog;
+        Check("changing only the outfit keeps the gait", moving.pose.Equals(previous) && moving.phase > .2f);
+        moving.Species = Animal.bear;
+        var fresh = Sample(bear, Act.run, 0);
+        fresh.time = moving.time;
+        moving.step(.016f); fresh.step(.016f);
+        Check("switching mid-gallop resets limb velocity and keeps the action",
+            moving.act == Act.run && moving.pose.fl.Equals(fresh.pose.fl) && moving.pose.hip.Equals(fresh.pose.hip));
+
+        foreach (var (id, original) in new[] { ("voltpaw", "midnight"), ("duskclaw", "midnight"),
+            ("emberfox", "fox"), ("frostbun", "bunny"), ("bouldor", "bear"), ("novahound", "puppy") })
+        {
+            var hero = Style.Builtins.Single(s => s.id == id);
+            var pet = Style.Builtins.Single(s => s.id == original);
+            bool matched = hero.animal == pet.animal;
+            foreach (Act act in Enum.GetValues<Act>())
+            {
+                var normal = Still.Build(Sample(pet, act, .19f), pet);
+                var dressed = Still.Build(Sample(hero, act, .19f), hero);
+                // Body thickness can shift the tail attachment. Compare all four limb chains.
+                matched &= dressed.prims.Count <= 100 && dressed.bones.Take(4).SelectMany(b => b)
+                    .SequenceEqual(normal.bones.Take(4).SelectMany(b => b));
+            }
+            Check(hero.name + " uses " + pet.name + " limbs across all actions", matched);
+        }
+    }
+
+    static void GaitTests()
+    {
+        foreach (int hz in new[] { 30, 60, 180 })
+        {
+            var dog = new Animator { Species = Animal.dog, gait = 2.7f };
+            var bear = new Animator { Species = Animal.bear, gait = 2.7f };
+            dog.play(Act.run); bear.play(Act.run);
+            int jumps = 0;
+            bool airborne = false, planted = true, lag = false;
+            float left = 0, right = 0;
+            for (int i = 0; i < hz * 2; i++)
+            {
+                dog.step(1f / hz); bear.step(1f / hz);
+                var d = dog.pose; var b = bear.pose;
+                bool up = Math.Min(Math.Min(d.fl.z, d.fr.z), Math.Min(d.hl.z, d.hr.z)) > 7;
+                if (up && !airborne) jumps++;
+                airborne = up;
+                lag |= Math.Abs(d.earSwing - d.earBack) > .08f;
+                planted &= Math.Min(Math.Min(b.fl.z, b.fr.z), Math.Min(b.hl.z, b.hr.z)) < 7;
+                left = Math.Max(left, b.chest.y); right = Math.Min(right, b.chest.y);
+            }
+            Check($"dog gallops with trailing ears at {hz} Hz", jumps >= 4 && lag, jumps);
+            Check($"bear shifts weight with a paw planted at {hz} Hz", planted && left > 2 && right < -2);
+        }
     }
 
     static void RabbitTests()
@@ -94,7 +230,7 @@ static class SelfTest
         var bunny = Style.Builtins.First(x => x.animal == Animal.bunny);
         Pose AtPhase(Act act, float phase)
         {
-            var a = new Animator { bunny = true, gait = 1 };
+            var a = new Animator { Species = Animal.bunny, gait = 1 };
             a.play(act); a.seek(phase);
             return a.pose;
         }
@@ -110,7 +246,7 @@ static class SelfTest
         foreach (int hz in new[] { 30, 60, 180 })
         {
             var f = new Follower { size = .72 };
-            f.anim.bunny = true; f.jump(new P2(500, 500));
+            f.anim.Species = Animal.bunny; f.jump(new P2(500, 500));
             int jumps = 0; bool inAir = false;
             for (int i = 0; i < hz * 2; i++)
             {
@@ -123,7 +259,7 @@ static class SelfTest
             Check("rabbit bounds while following at " + hz + " Hz", jumps >= 4, jumps);
             Go(1.4, f, (t, i) => At(1100, 500));
             Check("rabbit settles on all feet at " + hz + " Hz", f.anim.act == Act.idle && Math.Abs(f.anim.pose.hl.z - 5) < .1 && Math.Abs(f.anim.pose.fl.z - 5) < .1);
-            f.anim.bunny = false;
+            f.anim.Species = Animal.cat;
             Go(1.2, f, (t, i) => At(1100, 500));
             Check("switching back restores cat posture at " + hz + " Hz", Math.Abs(f.anim.pose.hip.z - Pose.Rest.hip.z) < .1);
         }
@@ -317,7 +453,7 @@ static class SelfTest
         var a = new Animator();
         PetFrame Draw(Style style, Act act, float time, float opacity = 1, int width = 174)
         {
-            a.bunny = style.animal == Animal.bunny;
+            a.Species = style.animal;
             a.play(act); a.seek(time);
             for (int i = 0; i < 20; i++)
             {
@@ -334,6 +470,8 @@ static class SelfTest
         Check("opacity alone reuses the pet frame", Draw(cat, Act.idle, 0, .5f) == PetFrame.Reused);
         Check("resizing invalidates cached pixels", Draw(cat, Act.idle, 0, .5f, 200) == PetFrame.Presented);
         Check("rabbit hop reaches composition", Draw(rabbit, Act.run, .16f) == PetFrame.Presented);
+        foreach (var petStyle in Style.Builtins.Where(s => s.animal is Animal.bear or Animal.dog))
+            Check(petStyle.name + " gait reaches composition", Draw(petStyle, Act.run, .28f) == PetFrame.Presented);
         Check("speech over pet", Draw(cat, Act.meow, .4f) == PetFrame.Presented);
         Check("sticker replaces the rig", Draw(sticker, Act.run, .2f) == PetFrame.Presented);
         Check("sticker with speech", Draw(sticker, Act.meow, .4f) == PetFrame.Presented);
@@ -409,14 +547,17 @@ static class SelfTest
         Check("Mac hero fields", savedHero.hero == Power.ice && savedHero.pattern == Pattern.suit && savedHero.accessory == Accessory.cape && (int)Pattern.hood == 7);
         foreach (var hero in heroes)
         {
-            var a = new Animator { bunny = hero.animal == Animal.bunny };
+            var a = new Animator { Species = hero.animal };
             a.play(Act.run); a.seek(.16f);
-            var rig = Rig.Build(a.pose, hero, a.heading, a.eyes, -1, a.time, wind: a.wind);
+            var rig = Still.Build(a, hero);
             Check(hero.name + " cape fits shader", rig.prims.Count <= 100 && rig.prims.Count(p => p.info.x == (int)Part.acc) == 19 && a.wind == 1);
-            if (a.bunny) Check("Frostbun uses articulated rabbit legs and ears", rig.bones[2].Length == 5 && rig.bones[6].Length == 4);
+            if (hero.id == "frostbun") Check("Frostbun uses articulated rabbit legs and ears", rig.bones[2].Length == 5 && rig.bones[6].Length == 4);
         }
         FrameTests();
+        RigStrategyTests();
         RabbitTests();
+        RigTests();
+        GaitTests();
         var f = Fresh(); Check("settles to idle", f.anim.act == Act.idle, f.anim.act);
         var paw = Rig.ProjectGround(M.cos(f.anim.heading) * 33, M.sin(f.anim.heading) * 33);
         Check("paws rest on the pointer", M.hypot(f.pos.x + paw.x * 0.72 - 500, f.pos.y + paw.y * 0.72 - 501) < 2);
@@ -820,7 +961,13 @@ static class SelfTest
         Wait(.3);
         Check("animated Studio pet and trail submit without pixel readback",
             s.PreviewVisible && s.PreviewLit && s.Preview.time != previewTime && Renderer.ReadbackBytes == previewBytes);
-        s.Snap(Path.Combine(dir, "studio-frostbun.png"));
+        foreach (var (id, species) in new[] { ("novahound", Animal.dog), ("bouldor", Animal.bear), ("frostbun", Animal.bunny) })
+        {
+            model.Select(id); Wait(.3);
+            Check(id + " keeps running with its own skeleton", s.Preview.species == species &&
+                s.Preview.move == Act.run && s.PreviewVisible && s.PreviewLit);
+            s.Snap(Path.Combine(dir, $"studio-{id}.png"));
+        }
         void PickPower(Power power) => s.TestTile(Lang.L("edit.power") + ": " + Lang.L("power." + power));
         PickPower(Power.fire);
         s.TestTile(Lang.L("edit.powerColour") + " #D8382E");

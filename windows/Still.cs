@@ -21,7 +21,7 @@ static class Still
     }
 
     internal static RigFrame Build(Animator a, Style s) =>
-        Rig.Build(a.pose, s, a.heading + a.spin, a.eyes, a.act == Act.loading ? M.frac(a.time * 1.1f) : -1, a.time, wind: a.wind);
+        Rig.Build(a, s, a.act == Act.loading ? M.frac(a.time * 1.1f) : -1);
 
     internal static void Decorate(Surface to, Animator a, RigFrame f, Style s, float scale, float ox, float oy, bool bones = false)
     {
@@ -34,7 +34,7 @@ static class Still
     public static Bitmap Image(Style s, Act act = Act.idle, float t = 0, float heading = -2.3f, float scale = 2, RectangleF? crop = null, float shadow = 1, bool bones = false, Func<Pose, Pose> tweak = null)
     {
         var r = crop ?? Whole; int w = Math.Max(1, (int)(r.Width * scale)), h = Math.Max(1, (int)(r.Height * scale));
-        var a = new Animator { heading = heading, bunny = s.animal == Animal.bunny }; if (act == Act.walk) a.gait = 1.6f; else if (act == Act.run) a.gait = 2.6f;
+        var a = new Animator { heading = heading, Species = s.animal }; if (act == Act.walk) a.gait = 1.6f; else if (act == Act.run) a.gait = 2.6f;
         a.play(act); a.seek(t);
         using (var to = new Surface(w, h))
         {
@@ -45,7 +45,7 @@ static class Still
             }
             else
             {
-                var f = Rig.Build(tweak == null ? a.pose : tweak(a.pose), s, heading + a.spin, a.eyes, act == Act.loading ? M.frac(t) : -1, t, shadow, a.wind);
+                var f = Rig.Build(a, s, act == Act.loading ? M.frac(t) : -1, shadow, tweak);
                 Renderer.Shared.Draw(f, to, scale, r.X, r.Y);
                 using (var g = Graphics.FromImage(to.bmp)) { Effects.Setup(g, h, scale, r.X, r.Y); Effects.Draw(g, a, f, s, bones); }
             }
@@ -123,7 +123,7 @@ static class Still
         {
             var s = heroes[row];
             var f = new Follower { size = k };
-            f.anim.bunny = s.animal == Animal.bunny;
+            f.anim.Species = s.animal;
             f.jump(new P2(col == 1 ? 230 : 60, 90));
             var powers = new Powers();
             for (int i = 0; i < (col == 1 ? 70 : 34); i++)

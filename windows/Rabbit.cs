@@ -1,11 +1,16 @@
 using static M;
 
 /// Paired forepaws catch the landing before the hind feet swing underneath the hips.
-static class Rabbit
+sealed class RabbitRig : AnimalRig
 {
-    public static bool Hopping(Act a) => a == Act.walk || a == Act.run || a == Act.drag;
+    public override float MovementRate => 46;
+    public override float EarResponse => .12f;
+    public override bool ShouldResetPhase(Act previous, Act next, bool restart) =>
+        Hopping(next) && (restart || !Hopping(previous));
 
-    public static Pose Rest(float time)
+    static bool Hopping(Act a) => a == Act.walk || a == Act.run || a == Act.drag;
+
+    public override Pose Rest(float time)
     {
         float breath = sin(time * 2.8f);
         return new Pose {
@@ -18,7 +23,7 @@ static class Rabbit
         };
     }
 
-    public static void Sit(ref Pose p, float time)
+    public override void Sit(ref Pose p, float time)
     {
         float b = sin(time * 2.8f);
         p.chest = new V3(2, 0, 38 + b * .6f);
@@ -27,7 +32,8 @@ static class Rabbit
         p.earBack = .12f + .08f * sin(time * 2);
     }
 
-    public static void Sleep(ref Pose p, float time)
+    // Enter sleep directly. Wake and fall recovery still use the shared loaf.
+    public override void Sleep(ref Pose p, float time, float elapsed)
     {
         float b = sin(time * 1.7f);
         p.hip = new V3(-11, 0, 17 + .6f * b);
@@ -42,7 +48,7 @@ static class Rabbit
         return 4 * v * (1 - v);
     }
 
-    public static void Hop(ref Pose p, float phase, Act act)
+    public override void Move(ref Pose p, float phase, Act act)
     {
         float u = frac(phase);
         bool fast = act == Act.run, drag = act == Act.drag;
@@ -71,22 +77,29 @@ static class Rabbit
             p.chest.z -= 5; p.head.z -= 6;
         }
     }
-}
 
-sealed partial class Rig
-{
-    void RabbitLegs()
+    public override V2[] Tail(Rig rig, Style style, float time) =>
+        rig.ShortTail(style, 6, new V3(-1, 0, 1), Part.white);
+
+    public override float ShadowScale(in Pose pose)
     {
+        float clearance = min(min(pose.fl.z, pose.fr.z), min(pose.hl.z, pose.hr.z)) - 5;
+        return 1 - .48f * clamp01(clearance / 18);
+    }
+
+    public override void Legs(Rig rig)
+    {
+        ref readonly var pose = ref rig.pose;
         foreach (float side in new[] { 1f, -1f })
         {
             V3 shoulder = pose.chest + new V3(0, side * 6, -3);
             V3 wrist = side > 0 ? pose.fl : pose.fr;
             V3 elbow = V3.Mix(shoulder, wrist, .55f) + new V3(-4, 0, 0);
             V3 tip = wrist + new V3(4, 0, 0);
-            Add(shoulder, 7, elbow, 5.2f, Part.foreleg, 5, t1:.5f);
-            Add(elbow, 5.2f, wrist, 4.7f, Part.forelow, 3, t0:.5f);
-            Add(wrist, 5, tip, 4.7f, Part.paw, 2);
-            o.bones.Add(new[] { Flat(shoulder), Flat(elbow), Flat(wrist), Flat(tip) });
+            rig.Add(shoulder, 7, elbow, 5.2f, Part.foreleg, 5, t1:.5f);
+            rig.Add(elbow, 5.2f, wrist, 4.7f, Part.forelow, 3, t0:.5f);
+            rig.Add(wrist, 5, tip, 4.7f, Part.paw, 2);
+            rig.Guide(new[] { rig.Flat(shoulder), rig.Flat(elbow), rig.Flat(wrist), rig.Flat(tip) });
         }
         foreach (float side in new[] { 1f, -1f })
         {
@@ -97,28 +110,25 @@ sealed partial class Rig
             V3 knee = V3.Mix(hip, paw, .38f) + new V3(10 - 6 * extension, side, -2);
             V3 hock = paw + new V3(-12 + 17 * extension, 0, 2 + 9 * extension);
             V3 toes = paw + new V3(6 - 12 * extension, 0, 0);
-            Add(hip, 12.8f, knee, 10, Part.hindleg, 6, t1:.5f);
-            Add(knee, 8, hock, 5.6f, Part.hindlow, 4, t0:.5f);
-            Add(hock, 5.6f, paw, 5.4f, Part.paw, 3);
-            Add(paw, 5.4f, toes, 5, Part.paw, 2);
-            o.bones.Add(new[] { Flat(hip), Flat(knee), Flat(hock), Flat(paw), Flat(toes) });
+            rig.Add(hip, 12.8f, knee, 10, Part.hindleg, 6, t1:.5f);
+            rig.Add(knee, 8, hock, 5.6f, Part.hindlow, 4, t0:.5f);
+            rig.Add(hock, 5.6f, paw, 5.4f, Part.paw, 3);
+            rig.Add(paw, 5.4f, toes, 5, Part.paw, 2);
+            rig.Guide(new[] { rig.Flat(hip), rig.Flat(knee), rig.Flat(hock), rig.Flat(paw), rig.Flat(toes) });
         }
     }
 
-    V2[] leftEar, rightEar;
-    void RabbitEar(float side, float size, float time)
+    public override void Ear(Rig rig, float side, float size, float time)
     {
+        ref readonly var pose = ref rig.pose;
         float fold = clamp01(pose.earBack + pose.tuck * .8f);
         float sway = .055f * sin(time * 3.7f + side) * (1 - fold);
         float angle = .13f + fold * 1.16f + sway;
-        V3 root = H(-2, side * 7, 10);
-        V3 mid = H(-2 - 23 * size * sin(angle), side * 10, 10 + 23 * size * cos(angle));
+        V3 root = rig.H(-2, side * 7, 10);
+        V3 mid = rig.H(-2 - 23 * size * sin(angle), side * 10, 10 + 23 * size * cos(angle));
         float bend = angle + .23f * fold + sway;
-        V3 tip = mid + (U * cos(bend) - F * sin(bend) + L * (.19f * side)) * (22 * size * hs);
-        Add(root, 5.5f, mid, 7.3f, Part.ear, 5, F, 0, .5f, side);
-        Add(mid, 7.3f, tip, 4, Part.ear, 3, F, .5f, 1, side);
-        var points = new[] { Flat(pose.head), Flat(root), Flat(mid), Flat(tip) };
-        if (side > 0) leftEar = points; else rightEar = points;
-        o.earTop.y = max(o.earTop.y, max(Flat(mid).y, Flat(tip).y));
+        V3 tip = mid + (rig.Up * cos(bend) - rig.Forward * sin(bend) + rig.Left * (.19f * side)) * (22 * size * rig.HeadScale);
+        rig.Add(root, 5.5f, mid, 7.3f, Part.ear, 5, rig.Forward, 0, .5f, side);
+        rig.Add(mid, 7.3f, tip, 4, Part.ear, 3, rig.Forward, .5f, 1, side);
     }
 }

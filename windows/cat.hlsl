@@ -112,6 +112,13 @@ float4 shade(float2 at) {
         }
         if (u.p3.z == 1 && part == 7 && pat < 6) col = u.inner.rgb;                       // fox socks
         if (u.p3.z == 3 && part == 12) col = u.fur2.rgb;                       // bear muzzle
+        if (u.p3.z == 3 && pat < 6) {                                        // bear paws
+            float pad = part == 7 ? 1.0 : (part == 4 || part == 6) ? smoothstep(.68, .91, T) : 0.0;
+            col = lerp(col, u.fur2.rgb, .32 * pad);
+        }
+        // Separate the far pair of legs even where the fur is a solid colour.
+        if (part >= 3 && part <= 7) col *= 1 + .17 * min(w.info.w, 0.0);
+        if (u.p3.z == 4 && part == 8 && pat == 6) col = u.inner.rgb;           // floppy ears outside the mask
         if (part == 8 && u.p3.z != 4) {                                        // inside of the ear
             float d = w.info.w > 0 ? dEar : dEar2, low = u.p3.z == 3 ? 1.0 : smoothstep(.12, .5, T);
             col = lerp(col, u.inner.rgb, cover(d + 2.9, aa * 2) * smoothstep(.15, .4, vF.z) * low);
