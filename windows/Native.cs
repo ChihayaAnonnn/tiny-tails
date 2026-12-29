@@ -9,6 +9,15 @@ static class Native
     [StructLayout(LayoutKind.Sequential)] public struct MSG { public IntPtr hwnd; public uint message; public IntPtr w, l; public uint time; public POINT p; public uint extra; }
     [StructLayout(LayoutKind.Sequential)] public struct CURSORINFO { public int size, flags; public IntPtr cursor; public POINT p; }
     [StructLayout(LayoutKind.Sequential)] public struct RAWDEVICE { public ushort page, usage; public int flags; public IntPtr target; }
+    [StructLayout(LayoutKind.Sequential)] public struct RAWINPUTHEADER { public uint type, size; public nint device, wParam; }
+    // RAWMOUSE's button union starts on a DWORD boundary after usFlags.
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    public struct RAWMOUSE
+    {
+        [FieldOffset(4)] public ushort buttons;
+        [FieldOffset(6)] public short wheel;
+    }
+    [StructLayout(LayoutKind.Sequential)] public struct MOUSEPACKET { public RAWINPUTHEADER header; public RAWMOUSE mouse; }
     [StructLayout(LayoutKind.Sequential)] public struct LASTINPUT { public int size; public uint time; }
     [StructLayout(LayoutKind.Sequential)] public struct GUITHREAD { public int size, flags; public IntPtr active, focus, capture, menuOwner, moveSize, caret; public RECT rc; }
     [StructLayout(LayoutKind.Sequential)] public struct ICONINFO { public bool icon; public int x, y; public IntPtr mask, color; }
@@ -24,14 +33,14 @@ static class Native
     [DllImport("gdi32.dll")] public static extern IntPtr CreateBitmap(int w, int h, uint planes, uint bpp, byte[] bits);
 
     [DllImport("user32.dll")] public static extern int SetWindowRgn(IntPtr hwnd, IntPtr region, bool redraw);
-    [DllImport("user32.dll")] public static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint key, byte alpha, uint flags);
+    [DllImport("user32.dll", SetLastError = true)] public static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint key, byte alpha, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SetProp(IntPtr hwnd, string key, IntPtr value);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr RemoveProp(IntPtr hwnd, string key);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int ht, int flags);
-    [DllImport("user32.dll")] public static extern bool PeekMessage(out MSG m, IntPtr h, uint a, uint b, uint remove);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool PeekMessage(out MSG m, IntPtr h, uint a, uint b, uint remove);
     [DllImport("user32.dll")] public static extern bool TranslateMessage(ref MSG m);
-    [DllImport("user32.dll")] public static extern IntPtr DispatchMessage(ref MSG m);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr DispatchMessage(ref MSG m);
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
     [DllImport("user32.dll")] public static extern bool GetCursorInfo(ref CURSORINFO c);
     [DllImport("user32.dll")] public static extern IntPtr LoadCursor(IntPtr inst, IntPtr name);
@@ -43,7 +52,7 @@ static class Native
     [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int k);
     [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
     [DllImport("user32.dll", SetLastError = true)] public static extern bool RegisterRawInputDevices(RAWDEVICE[] d, int n, int size);
-    [DllImport("user32.dll")] public static extern int GetRawInputData(IntPtr h, int cmd, byte[] data, ref int size, int header);
+    [DllImport("user32.dll")] public static extern int GetRawInputData(IntPtr h, int cmd, out MOUSEPACKET data, ref int size, int header);
     [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUT l);
     [DllImport("user32.dll")] public static extern bool GetGUIThreadInfo(uint thread, ref GUITHREAD g);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();

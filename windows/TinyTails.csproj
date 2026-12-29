@@ -5,7 +5,6 @@
     <AssemblyName>TinyTails</AssemblyName>
     <RootNamespace>TinyTails</RootNamespace>
     <UseWPF>true</UseWPF>
-    <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>disable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>

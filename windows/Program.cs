@@ -1,11 +1,11 @@
 using System;
 using System.Diagnostics;
-using System.Windows.Interop;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
-using System.Windows.Forms;
+using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using TrayIcon = Wpf.Ui.Tray.Controls.NotifyIcon;
 
@@ -15,12 +15,9 @@ static class Program
     const string Id = @"Local\TinyTails.App";
     static Tray tray;
 
-    [DllImport("kernel32.dll")] static extern bool AttachConsole(int pid);
-
     [STAThread]
     static int Main(string[] args)
     {
-        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         string After(string flag) { int i = Array.IndexOf(args, flag); return i >= 0 && i + 1 < args.Length ? args[i + 1] : null; }
         if (After("--guard") is string pid) return Guard(int.Parse(pid));
         bool testing = args.Any(a => a.EndsWith("test") || a == "--heroes" || a == "--sheet" || a == "--icon");
@@ -50,8 +47,7 @@ static class Program
             AppDomain.CurrentDomain.UnhandledException += (o, e) => SystemPointer.Restore(true);
             AppDomain.CurrentDomain.ProcessExit += (o, e) => SystemPointer.Restore();
             Process.Start(new ProcessStartInfo(Exe, "--guard " + Process.GetCurrentProcess().Id) { UseShellExecute = false });
-            Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
-            var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
+            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             var model = new Model();
             var overlay = new Overlay(model, diagnostics: args.Contains("--frame-trace"));
             Theme.Install(app);
@@ -81,7 +77,9 @@ static class Program
     {
         try { File.AppendAllText(Path.Combine(Store.Folder, "errors.txt"), DateTime.Now + " " + e + "\n\n"); } catch (IOException) { }
         if (Interlocked.Exchange(ref told, 1) == 0 && Store.OverrideFolder == null)
-            MessageBox.Show(Lang.L("error.stopped", "reason", e.Message) + "\n\n" + Lang.L("error.details", "file", Path.Combine(Store.Folder, "errors.txt")), "TinyTails", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(Lang.L("error.stopped", "reason", e.Message) + "\n\n" +
+                Lang.L("error.details", "file", Path.Combine(Store.Folder, "errors.txt")),
+                "TinyTails", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 }
 
@@ -90,8 +88,8 @@ sealed class Tray : IDisposable
 {
     readonly Model model;
     readonly Overlay overlay;
-    readonly System.Windows.Application app;
-    readonly System.Windows.Window host;
+    readonly Application app;
+    readonly Window host;
     readonly HwndSource messages;
     readonly TrayIcon icon;
     readonly DispatcherTimer update = new() { Interval = TimeSpan.FromMilliseconds(250) };
@@ -103,7 +101,7 @@ sealed class Tray : IDisposable
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern uint RegisterWindowMessage(string name);
 
-    public Tray(Model m, Overlay o, System.Windows.Application a)
+    public Tray(Model m, Overlay o, Application a)
     {
         model = m; overlay = o; app = a;
         // WPF-UI.Tray attaches to Application.MainWindow. Keep its lifetime independent
@@ -112,16 +110,16 @@ sealed class Tray : IDisposable
         icon.LeftClick += (_, _) => OpenStudio();
         icon.RightClick += (_, _) => TogglePanel();
         Draw();
-        host = new System.Windows.Window
+        host = new Window
         {
-            ShowActivated = false, ShowInTaskbar = false, WindowStyle = System.Windows.WindowStyle.None,
-            ResizeMode = System.Windows.ResizeMode.NoResize, Width = 1, Height = 1, Opacity = 0,
-            WindowStartupLocation = System.Windows.WindowStartupLocation.Manual, Left = -20000, Top = -20000,
+            ShowActivated = false, ShowInTaskbar = false, WindowStyle = WindowStyle.None,
+            ResizeMode = ResizeMode.NoResize, Width = 1, Height = 1, Opacity = 0,
+            WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000,
             Content = icon
         };
         app.MainWindow = host;
         host.Show();
-        messages = (HwndSource)System.Windows.PresentationSource.FromVisual(host);
+        messages = (HwndSource)PresentationSource.FromVisual(host);
         messages.AddHook(Message);
         Native.RegisterHotKey(messages.Handle, 1, 0x4000 | 1 | 2 | 4, 'C');
         update.Tick += (_, _) => { update.Stop(); Draw(); };
@@ -163,7 +161,7 @@ sealed class Tray : IDisposable
         var handle = bitmap.GetHicon();
         try
         {
-            foreach (var source in System.Windows.PresentationSource.CurrentSources.OfType<HwndSource>())
+            foreach (var source in PresentationSource.CurrentSources.OfType<HwndSource>())
             {
                 if (!source.CheckAccess() || source.IsDisposed || GetWindow(source.Handle, 4 /* GW_OWNER */) != messages.Handle) continue;
                 var data = new IconUpdate { size = Marshal.SizeOf<IconUpdate>(), window = source.Handle,
@@ -204,7 +202,7 @@ sealed class Tray : IDisposable
     {
         panel?.Close();
         if (studio == null) { studio = new Studio(model); studio.Closed += (o, e) => studio = null; }
-        if (studio.WindowState == System.Windows.WindowState.Minimized) studio.WindowState = System.Windows.WindowState.Normal;
+        if (studio.WindowState == WindowState.Minimized) studio.WindowState = WindowState.Normal;
         studio.Show(); studio.Activate();
     }
     public void Dispose()

@@ -1,29 +1,31 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 using System.Threading;
-using System.Windows.Forms;
 
 /// A see-through window that always stays on top.
-class Layer : NativeWindow, IDisposable
+class Layer : OverlayWindow
 {
     const string NonRude = "NonRudeHWND";
+    const uint Popup = 0x80000000, NoRedirectionBitmap = 0x00200000, Layered = 0x80000;
+    const uint Topmost = 0x8, ToolWindow = 0x80, NoActivate = 0x08000000, Transparent = 0x20;
     public bool ExcludedFromFullscreen { get; }
 
-    public Layer(bool clickable = false)
+    public Layer(bool clickable = false) : base("TinyTails layer", Popup,
+        NoRedirectionBitmap | Layered | Topmost | ToolWindow | NoActivate | (clickable ? 0u : Transparent))
     {
-        const int NoRedirectionBitmap = 0x00200000;
-        CreateHandle(new CreateParams { Caption = "TinyTails layer", Style = unchecked((int)0x80000000),
-            ExStyle = NoRedirectionBitmap | 0x80000 | 0x8 | 0x80 | 0x08000000 | (clickable ? 0 : 0x20) });
         // Mark the HWND before its first show. Otherwise the monitor-sized effect
         // toggles Windows Do Not Disturb whenever a particle burst starts or ends.
         ExcludedFromFullscreen = Native.SetProp(Handle, NonRude, (IntPtr)1);
         if (!Native.SetLayeredWindowAttributes(Handle, 0, 255, 2))
         {
-            DestroyHandle();
-            throw new InvalidOperationException("Cannot initialize transparent overlay window");
+            var error = new Win32Exception();
+            Dispose();
+            throw error;
         }
     }
     protected bool Visible { get; private set; }
@@ -51,14 +53,10 @@ class Layer : NativeWindow, IDisposable
     bool Move(int x, int y) => Native.SetWindowPos(Handle, IntPtr.Zero, x, y, 0, 0, 0x15); // NOSIZE | NOZORDER | NOACTIVATE
     public void Show(bool on) => Native.ShowWindow(Handle, on ? 8 : 0);
     public void Raise() => Native.SetWindowPos(Handle, (IntPtr)(-1), 0, 0, 0, 0, 0x413);        // other always-on-top windows may have covered us
-    public virtual void Dispose()
+    protected override void Release()
     {
-        if (Handle != IntPtr.Zero && ExcludedFromFullscreen)
-        {
-            Show(false);
-            Native.RemoveProp(Handle, NonRude);
-        }
-        DestroyHandle();
+        Show(false);
+        if (ExcludedFromFullscreen) Native.RemoveProp(Handle, NonRude);
     }
 }
 
@@ -116,46 +114,83 @@ sealed class PetLayer : Layer
         base.Hide();
     }
 
-    public override void Dispose()
+    protected override void Release()
     {
         painter.Dispose();
-        base.Dispose();
+        base.Release();
     }
 }
 
 /// Hears clicks and scrolling anywhere on the screen. It never registers for the keyboard.
-sealed class Ears : NativeWindow, IDisposable
+sealed class Ears : OverlayWindow
 {
+    const int InputSink = 0x100, Remove = 1, Input = 0x10000003;
+    const uint WM_INPUT = 0xFF;
+    static readonly int headerSize = Marshal.SizeOf<Native.RAWINPUTHEADER>();
+    static readonly int packetSize = Marshal.SizeOf<Native.MOUSEPACKET>();
+    static readonly object gate = new();
+    static nint target;
     public int left, right, other, events; public double scroll;
-    readonly byte[] buf = new byte[128];
-    public Ears()
+
+    static bool Register(nint hwnd) => Native.RegisterRawInputDevices(
+        new[] { new Native.RAWDEVICE { page = 1, usage = 2, flags = hwnd == 0 ? Remove : InputSink, target = hwnd } },
+        1, Marshal.SizeOf<Native.RAWDEVICE>());
+
+    public Ears() : base("TinyTails mouse", 0, 0, -3 /* HWND_MESSAGE */)
     {
-        CreateHandle(new CreateParams { Parent = (IntPtr)(-3) });
-        Native.RegisterRawInputDevices(new[] { new Native.RAWDEVICE { page = 1, usage = 2, flags = 0x100, target = Handle } }, 1, 8 + IntPtr.Size);
-    }
-    protected override void WndProc(ref Message m)
-    {
-        if (m.Msg == 0xFF)
+        lock (gate)
         {
-            int n = buf.Length, head = 8 + 2 * IntPtr.Size;
-            if (Native.GetRawInputData(m.LParam, 0x10000003, buf, ref n, head) > 0 && BitConverter.ToInt32(buf, 0) == 0)
+            if (!Register(Handle))
             {
-                events++; int f = BitConverter.ToUInt16(buf, head + 4); short d = BitConverter.ToInt16(buf, head + 6);
-                if ((f & 1) != 0) left++; if ((f & 4) != 0) right++; if ((f & 0x10) != 0) other++;
-                if ((f & 0xC00) != 0) scroll += d / 120.0 * 6;
+                var error = new Win32Exception();
+                Dispose();
+                throw error;
             }
+            target = Handle;
         }
-        base.WndProc(ref m);
     }
-    public void Dispose() => DestroyHandle();
+
+    protected override bool OnMessage(uint message, nint lParam)
+    {
+        if (message == WM_INPUT)
+        {
+            int size = packetSize;
+            if (Native.GetRawInputData(lParam, Input, out var packet, ref size, headerSize) == packetSize &&
+                packet.header.type == 0) Receive(packet.mouse);
+        }
+        return false; // Let DefWindowProc clean up WM_INPUT.
+    }
+
+    internal void Receive(Native.RAWMOUSE mouse)
+    {
+        events++;
+        if ((mouse.buttons & 1) != 0) left++;
+        if ((mouse.buttons & 4) != 0) right++;
+        if ((mouse.buttons & 0x10) != 0) other++;
+        if ((mouse.buttons & 0xC00) != 0) scroll += mouse.wheel / 120.0 * 6;
+    }
+
+    protected override void Release()
+    {
+        // Raw input has a single process-wide target. A retiring thread must
+        // never unregister a newer session's mouse sink.
+        lock (gate)
+        {
+            if (target != Handle) return;
+            target = 0;
+            if (!Register(0)) throw new Win32Exception();
+        }
+    }
 }
 
 /// The cat on the screen. Runs on its own thread, so a busy settings window never makes it stutter.
 sealed class Overlay
 {
-    readonly Model model; Thread thread; volatile bool stop;
-    readonly ConcurrentQueue<Action> todo = new ConcurrentQueue<Action>();
-    public Follower follower; public Yarn yarn;
+    readonly Model model;
+    readonly object session = new();
+    volatile Thread thread;
+    readonly ConcurrentQueue<Action<Yarn>> todo = new();
+    public Follower follower;
     public volatile bool HasYarn;
     /// Self-test only: replaces the real mouse, and sees every finished frame.
     public Func<double, MouseSample?> script; public Func<Hearing> hearing = Reach.Now; public Action<double, Follower> watch; public Action done;
@@ -171,19 +206,42 @@ sealed class Overlay
     public void Start()
     {
         if (thread != null) return;
-        stop = false; thread = new Thread(() => { try { Loop(); } catch (Exception e) { failed = e; SystemPointer.Restore(true); Program.Oops(e); } }) { IsBackground = true, Name = "cat" };
-        thread.SetApartmentState(ApartmentState.STA); thread.Start();
+        thread = new Thread(Loop) { IsBackground = true, Name = "cat" };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
     }
-    public void Stop() { if (thread == null) return; stop = true; if (Thread.CurrentThread != thread) thread.Join(3000); thread = null; HasYarn = false; SystemPointer.Restore(); }
-    public void ToggleYarn() => todo.Enqueue(() => { if (yarn.Present) yarn.Remove(); else yarn.Toss(); });
+    public void Stop()
+    {
+        var running = thread;
+        if (running == null) return;
+        thread = null;
+        if (Thread.CurrentThread != running) running.Join(3000);
+        HasYarn = false;
+        SystemPointer.Restore();
+    }
+    public void ToggleYarn() => todo.Enqueue(yarn => { if (yarn.Present) yarn.Remove(); else yarn.Toss(); });
 
     static bool Down(int key) => (Native.GetAsyncKeyState(key) & 0x8000) != 0;
 
     void Loop()
     {
-        bool timer = Native.timeBeginPeriod(1) == 0;
-        try { RunFrames(); }
-        finally { yarn?.Remove(); if (timer) Native.timeEndPeriod(1); }
+        // Stop bounds the UI wait. Even after a slow GPU shutdown, the next
+        // session must wait until the old thread has destroyed all its HWNDs.
+        lock (session)
+        {
+            if (Thread.CurrentThread != thread) return;
+            failed = null;
+            bool timer = Native.timeBeginPeriod(1) == 0;
+            try { RunFrames(); }
+            catch (Exception e) { failed = e; SystemPointer.Restore(true); Program.Oops(e); }
+            finally
+            {
+                todo.Clear();
+                HasYarn = false;
+                if (timer) Native.timeEndPeriod(1);
+                SystemPointer.Restore();
+            }
+        }
     }
 
     void RunFrames()
@@ -192,17 +250,18 @@ sealed class Overlay
         var pacer = new FrameClock();
         using var trace = diagnostics ? FrameTrace.Open() : null;
         using var power = new PowerLayer();
+        using var yarn = new Yarn();
         using (var win = new PetLayer()) using (var ears = new Ears())
         {
-            yarn = new Yarn(); follower = new Follower();
+            follower = new Follower();
             Native.GetCursorPos(out var at); double S = Native.Scale(at), before = 0, slow = 1, raise = 0, fade = 1, scripted = 0;
             follower.jump(new P2(at.x / S + 60, -at.y / S + 30));
             float? volume = SystemVolume.Read(), said = null; bool busy = false, menu = false, typing = false, away = false, swapped = false, deaf = false; uint lastInput = 0; string pointer = "";
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            while (!stop)
+            while (Thread.CurrentThread == thread)
             {
-                while (Native.PeekMessage(out var msg, IntPtr.Zero, 0, 0, 1)) { Native.TranslateMessage(ref msg); Native.DispatchMessage(ref msg); }
-                while (todo.TryDequeue(out var job)) job();
+                OverlayWindow.Pump();
+                while (todo.TryDequeue(out var job)) job(yarn);
                 double now = clock.Elapsed.TotalSeconds, dt = Math.Max(0.001, Math.Min(0.05, now - before)); before = now; slow += dt; raise += dt;
                 if (Native.GetCursorPos(out var spot)) at = spot;       // refused on the permission screen: stay where we were
                 var ci = new Native.CURSORINFO { size = System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.CURSORINFO)) }; bool known = Native.GetCursorInfo(ref ci);
@@ -361,7 +420,7 @@ sealed class PowerLayer : IDisposable
 }
 
 /// A ball of yarn that lives on the screen. Drag it, throw it, or let the cat bump into it. Screen pixels, y down.
-sealed class Yarn
+sealed class Yarn : IDisposable
 {
     internal sealed class Ball : Layer
     {
@@ -420,14 +479,19 @@ sealed class Yarn
             }
         }
 
-        public override void Dispose()
+        protected override void Release()
         {
             gpu.Dispose();
             atlas?.Dispose(); atlas = null;
-            base.Dispose();
+            base.Release();
         }
 
-        protected override void WndProc(ref Message m) { if (m.Msg == 0x201) grab(); else if (m.Msg == 0x204) { away(); return; } base.WndProc(ref m); }
+        protected override bool OnMessage(uint message, nint lParam)
+        {
+            if (message == 0x201) { grab?.Invoke(); return true; }
+            if (message == 0x204) { away?.Invoke(); return true; }
+            return false;
+        }
     }
     Ball win; double x, y, vx, vy, spin, lx, ly, S = 1; bool grabbed, gone;
     const double R = 17;
@@ -442,6 +506,7 @@ sealed class Yarn
         Paint(); win.Raise();
     }
     public void Remove() { win?.Dispose(); win = null; grabbed = false; }
+    public void Dispose() => Remove();
 
     public void Step(double dt, Native.POINT p, bool held, double scale)
     {

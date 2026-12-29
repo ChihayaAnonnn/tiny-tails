@@ -14,7 +14,7 @@ using System.Windows.Input;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 
-/// The Mac app's checks, plus a few that only make sense on Windows. A scripted mouse is used, so the real pointer never moves.
+/// Logic tests use a scripted mouse. Only --screentest sends real desktop input.
 static class SelfTest
 {
     static readonly StringBuilder log = new StringBuilder(); static bool ok = true;
@@ -131,6 +131,118 @@ static class SelfTest
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern IntPtr GetProp(IntPtr hwnd, string key);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetWindowLong(IntPtr hwnd, int index);
+    [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern nint GetWindowDpiAwarenessContext(nint hwnd);
+    [DllImport("user32.dll")] static extern bool AreDpiAwarenessContextsEqual(nint first, nint second);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string name, string title);
+    [DllImport("user32.dll")]
+    static extern int GetRegisteredRawInputDevices([Out] Native.RAWDEVICE[] devices, ref int count, int size);
+
+    static Native.RAWDEVICE[] RegisteredDevices()
+    {
+        int count = 0, size = Marshal.SizeOf<Native.RAWDEVICE>();
+        if (GetRegisteredRawInputDevices(null, ref count, size) < 0) throw new InvalidOperationException("Cannot count raw input devices");
+        var devices = new Native.RAWDEVICE[count];
+        if (count > 0 && GetRegisteredRawInputDevices(devices, ref count, size) != count)
+            throw new InvalidOperationException("Cannot read raw input devices");
+        return devices;
+    }
+
+    static bool IsMouseWindow(nint target)
+    {
+        nint found = 0;
+        while ((found = FindWindowEx(-3, found, "TinyTails.Overlay", null)) != 0)
+            if (found == target) return true;
+        return false;
+    }
+
+    // Exercise the actual window procedures with hidden HWNDs. No desktop input is injected.
+    static void WindowTests()
+    {
+        using var layer = new Layer();
+        using var ball = new Yarn.Ball();
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 15063))
+            Check("overlay uses per-monitor DPI v2", PerMonitorV2(layer.Handle));
+        var screen = PrimaryScreenBounds();
+        Check("primary screen bounds use desktop pixels", screen == new Rectangle(0, 0,
+            Native.GetSystemMetrics(0), Native.GetSystemMetrics(1)), screen);
+        const int shared = 0x00200000 | 0x80000 | 0x8 | 0x80 | 0x08000000;
+        int petStyle = GetWindowLong(layer.Handle, -20), ballStyle = GetWindowLong(ball.Handle, -20);
+        Check("composition windows stay topmost without activation", (petStyle & shared) == shared && (ballStyle & shared) == shared);
+        Check("only yarn accepts mouse hits", (petStyle & 0x20) != 0 && (ballStyle & 0x20) == 0);
+        int grabs = 0, drops = 0;
+        ball.grab = () => grabs++;
+        ball.away = () => drops++;
+        SendMessage(layer.Handle, 0x201, 0, 0);
+        PostMessage(ball.Handle, 0x201, 0, 0);
+        PostMessage(ball.Handle, 0x204, 0, 0);
+        OverlayWindow.Pump();
+        Check("left grabs and right dismisses just the yarn", grabs == 1 && drops == 1);
+        Check("yarn clicks do not activate a window", SendMessage(ball.Handle, 0x21, 0, 0) == 3);
+        ball.grab = () => throw new InvalidOperationException("test callback");
+        PostMessage(ball.Handle, 0x201, 0, 0);
+        bool caught = false;
+        try { OverlayWindow.Pump(); }
+        catch (InvalidOperationException e) when (e.Message == "test callback") { caught = true; }
+        Check("callback errors return to the managed loop", caught);
+        var hwnd = layer.Handle;
+        layer.Dispose();
+        layer.Dispose();
+        Check("layer teardown releases the HWND exactly once", layer.Handle == 0 && !IsWindow(hwnd));
+
+        Check("raw mouse packet matches the native layout", Marshal.SizeOf<Native.MOUSEPACKET>() == 32 + 2 * IntPtr.Size);
+        using (var ears = new Ears())
+        {
+            var target = ears.Handle;
+            Check("mouse sink has a message-only HWND", IsMouseWindow(target));
+            var devices = RegisteredDevices().Where(d => d.target == target).ToArray();
+            Check("mouse sink registers only background mouse input", devices.Length == 1 &&
+                devices[0].page == 1 && devices[0].usage == 2 && devices[0].flags == 0x100);
+            byte[] raw = new byte[24];
+            raw[4] = 0x15; raw[5] = 4; raw[6] = 0x88; raw[7] = 0xff; // three presses and -120
+            ears.Receive(MemoryMarshal.Read<Native.RAWMOUSE>(raw));
+            ears.Receive(new Native.RAWMOUSE { buttons = 0x2A }); // releases
+            ears.Receive(new Native.RAWMOUSE { buttons = 0x800, wheel = 30 });
+            ears.Receive(default); // motion only
+            Check("presses count once and motion counts as activity", ears.events == 4 &&
+                ears.left == 1 && ears.right == 1 && ears.other == 1);
+            Check("signed vertical and fractional horizontal wheel input", ears.scroll == -4.5);
+            using var next = new Ears();
+            ears.Dispose();
+            Check("disposing an old sink preserves the new registration", !IsWindow(target) &&
+                RegisteredDevices().Any(d => d.target == next.Handle && d.page == 1 && d.usage == 2));
+        }
+        Check("mouse registration removed on stop", !RegisteredDevices().Any(d => d.page == 1 && d.usage == 2));
+
+        // End each session before the first visible frame. Its STA must register
+        // and destroy the real composition and input windows on every restart.
+        var overlay = new Overlay(new Model());
+        using var ready = new ManualResetEventSlim();
+        nint sink = 0;
+        overlay.script = _ =>
+        {
+            sink = RegisteredDevices().Single(d => d.page == 1 && d.usage == 2).target;
+            ready.Set();
+            return null;
+        };
+        for (int i = 0; i < 3; i++)
+        {
+            ready.Reset();
+            overlay.Start();
+            bool started = ready.Wait(5000);
+            overlay.Stop();
+            Check($"overlay session {i + 1} releases mouse input", started && sink != 0 && !IsWindow(sink) &&
+                overlay.failed == null && !RegisteredDevices().Any(d => d.page == 1 && d.usage == 2), overlay.failed);
+        }
+    }
 
     static void PowerTests()
     {
@@ -284,6 +396,7 @@ static class SelfTest
     public static bool Logic(string path)
     {
         ProfileTests();
+        WindowTests();
         PowerTests();
         CompositionTests();
         PetCompositionTests();
@@ -405,12 +518,31 @@ static class SelfTest
     }
     sealed class Box { public MouseSample m; }
 
-    static void Shot(string path) { var b = System.Windows.Forms.Screen.PrimaryScreen.Bounds; using (var i = new Bitmap(b.Width, b.Height)) { using (var g = Graphics.FromImage(i)) g.CopyFromScreen(b.X, b.Y, 0, 0, b.Size); i.Save(path, ImageFormat.Png); } }
+    static bool PerMonitorV2(nint hwnd) =>
+        AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(hwnd), -4 /* DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 */);
+
+    // CopyFromScreen and SendInput use physical pixels, including at fractional DPI scales.
+    static Rectangle PrimaryScreenBounds()
+    {
+        var info = new Native.MONITORINFO { size = Marshal.SizeOf<Native.MONITORINFO>() };
+        if (!Native.GetMonitorInfo(Native.MonitorFromPoint(default, 1 /* MONITOR_DEFAULTTOPRIMARY */), ref info))
+            throw new InvalidOperationException("Cannot read primary monitor bounds");
+        return Rectangle.FromLTRB(info.all.l, info.all.t, info.all.r, info.all.b);
+    }
+
+    static void Shot(string path)
+    {
+        var b = PrimaryScreenBounds();
+        using var image = new Bitmap(b.Width, b.Height);
+        using (var g = Graphics.FromImage(image)) g.CopyFromScreen(b.X, b.Y, 0, 0, b.Size);
+        image.Save(path, ImageFormat.Png);
+    }
 
     /// Puts the real overlay on the real screen, first with a scripted pointer, then with simulated mouse input.
     public static bool Screen(string dir)
     {
-        var area = System.Windows.Forms.Screen.PrimaryScreen.Bounds; double cx = area.Width / 2.0, cy = -area.Height / 2.0; var seen = new HashSet<Act>(); int n = 0, frames = 0; double next = 0; var end = new ManualResetEvent(false);
+        var area = PrimaryScreenBounds();
+        double cx = area.Width / 2.0, cy = -area.Height / 2.0; var seen = new HashSet<Act>(); int n = 0, frames = 0; double next = 0; var end = new ManualResetEvent(false);
         var model = new Model(); model.set.sounds = false; model.Select("marmalade");
         var o = new Overlay(model) { done = () => end.Set() };
         o.script = t =>
@@ -607,6 +739,8 @@ static class SelfTest
             s.Left = s.Top = -20000;
         }
         s.Show(); Exception bad = null; app.DispatcherUnhandledException += (o, e) => { bad = e.Exception; e.Handled = true; };
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 15063))
+            Check("Studio uses per-monitor DPI v2", PerMonitorV2(new System.Windows.Interop.WindowInteropHelper(s).Handle));
         void Wait(double secs) { var f = new DispatcherFrame(); var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(secs) }; t.Tick += (o, e) => { t.Stop(); f.Continue = false; }; t.Start(); Dispatcher.PushFrame(f); }
         Wait(1.5); s.Snap(Path.Combine(dir, "studio-style.png")); if (!offscreen) Shot(Path.Combine(dir, "studio-screen.png")); int steps = 0;
         step = "Fluent workspace";
