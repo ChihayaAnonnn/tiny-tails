@@ -27,7 +27,7 @@ jobs:
           plutil -lint "$app/Contents/Info.plist"
           test -s "$app/Contents/Resources/Cat.icns"
           lipo -archs "$exe"
-          lipo -verify_arch arm64 x86_64 "$exe"
+          lipo "$exe" -verify_arch arm64 x86_64
           codesign --verify --deep --strict --verbose=2 "$app"
           TINYTAILS_DIR="$(mktemp -d)" "$exe" --logictest
           cd build
