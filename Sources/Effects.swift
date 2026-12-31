@@ -11,10 +11,16 @@ enum Effects {
     }
 
     static func draw(_ c: CGContext, _ a: Animator, _ f: RigFrame, _ s: Style, bones: Bool = false) {
-        let t = CGFloat(a.t), head = CGPoint(x: CGFloat(f.head.x), y: CGFloat(f.head.y)), top = CGFloat(f.earTop.y)
-        let accent = NSColor(hex: s.accent), white = NSColor(hex: "FAFAF7")
         c.setLineCap(.round); c.setLineJoin(.round)
         if a.toyShow > 0.02 { Plaything.draw(c, a) }
+        // Keep the reach target, but leave Eous's small joints clear of tap
+        // marks, stars and other decorations while inspecting the rig.
+        if bones && s.animal == .eous {
+            eousSkeleton(c, f)
+            return
+        }
+        let t = CGFloat(a.t), head = CGPoint(x: CGFloat(f.head.x), y: CGFloat(f.head.y)), top = CGFloat(f.earTop.y)
+        let accent = NSColor(hex: s.accent), white = NSColor(hex: "FAFAF7")
         switch a.act {
         case .leftPaw, .rightPaw, .bothPaws:
             let k = (t - 0.09) / 0.3
@@ -78,6 +84,51 @@ enum Effects {
             }
             for (i, b) in f.bones.enumerated() { guide(b, cols[i % cols.count]) }
             if let cape = f.cape { guide(cape, "22B8C9") }
+        }
+    }
+
+    private enum RigInk {
+        static let edge = NSColor(hex: "20263C").cgColor, bridge = NSColor(hex: "D4C6FF").cgColor
+        static let left = NSColor(hex: "FF708A").cgColor, right = NSColor(hex: "56CEFF").cgColor
+        static let spine = NSColor(hex: "C394FF").cgColor, ear = NSColor(hex: "3AE1B6").cgColor
+        static let ribbon = NSColor(hex: "FFE365").cgColor
+    }
+
+    private static func eousSkeleton(_ c: CGContext, _ f: RigFrame) {
+        func chain(_ index: Int, _ colour: CGColor, bridge: Bool = false) {
+            guard f.bones.indices.contains(index), f.bones[index].count > 1 else { return }
+            let pts = f.bones[index].map { CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)) }
+            let width: CGFloat = bridge ? 0.74 : 1.12
+            c.addLines(between: pts); c.setLineWidth(width + 0.86); c.setStrokeColor(RigInk.edge); c.strokePath()
+            c.addLines(between: pts); c.setLineWidth(width); c.setStrokeColor(colour); c.strokePath()
+            guard !bridge else { return }   // connectors only, with no extra joint markers
+
+            let joints = CGMutablePath()
+            for (i, p) in pts.enumerated() {
+                var radius: CGFloat = 1.3
+                if i > 0 && i < pts.count - 1 {
+                    // Leave some coloured link visible when an ear folds or
+                    // a limb points towards the camera.
+                    let prev = pts[i - 1], next = pts[i + 1]
+                    let gap = min(hypot(prev.x - p.x, prev.y - p.y), hypot(next.x - p.x, next.y - p.y))
+                    radius = min(0.96, max(0.6, 0.26 * gap))
+                }
+                joints.addEllipse(in: CGRect(x: p.x - radius, y: p.y - radius, width: 2 * radius, height: 2 * radius))
+            }
+            c.addPath(joints); c.setStrokeColor(RigInk.edge); c.setFillColor(.white)
+            c.setLineWidth(0.54); c.drawPath(using: .fillStroke)
+        }
+
+        // EousRig emits arms, legs, spine, ears, ribbons, then the two bridges.
+        // Draw supports first and the nearer limbs last when the sides overlap.
+        chain(9, RigInk.bridge, bridge: true); chain(10, RigInk.bridge, bridge: true)
+        chain(7, RigInk.ribbon); chain(8, RigInk.ribbon)
+        chain(4, RigInk.spine)
+        let near = f.u.headL.z >= 0 ? 0 : 1
+        for side in [1 - near, near] {
+            let colour = side == 0 ? RigInk.left : RigInk.right
+            chain(2 + side, colour); chain(side, colour)
+            chain(5 + side, RigInk.ear)
         }
     }
 

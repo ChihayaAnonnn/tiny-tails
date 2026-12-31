@@ -23,8 +23,36 @@ enum Still {
     /// Just the head, for icons.
     static func head(_ s: Style, px: CGFloat) -> CGImage? {
         if s.animal == .picture { return Sticker.image(s) }
+        if s.animal.bodyPlan == .biped { return robotImage(s, px: px) }
         let tall: CGFloat = s.animal == .bunny ? 106 : 78, side = tall
         return image(s, act: .sit, heading: -1.75, scale: px / side, crop: CGRect(x: 120 - side / 2, y: 58 + 34, width: side, height: side), shadow: 0) { $0.headPitch = 0.3; $0.headRoll = 0.1; $0.eyeOpen = 1; $0.earBack = 0 }
+    }
+
+    enum RobotCrop { case portrait, badge, gallery }
+
+    /// Fit the antenna or ears at their current size. A round badge also
+    /// needs space on either side of the head for the tips of both ears.
+    static func robotImage(_ s: Style, px: CGFloat, expression: Act = .idle, crop: RobotCrop = .portrait) -> CGImage? {
+        let a = Animator(); a.heading = crop == .gallery ? -1.98 : -.pi / 2; a.species = s.animal
+        a.play(expression); a.seek(expression == .sleep ? 1 : 0)
+        let f = buildRig(a, style: s, spinner: expression == .loading ? 0 : -1, shadow: crop == .gallery ? 1 : 0)
+        let rim = CGFloat(f.u.p1.y) + 2, scale = CGFloat(s.head)
+        var side: CGFloat, top = CGFloat(f.earTop.y) + rim
+        if crop == .gallery {
+            let bottom = CGFloat(originU.y) - rim - 6
+            side = max(top - bottom, 88 * CGFloat(s.chub) + 2 * rim)
+            top = (top + bottom + side) / 2
+        } else if s.animal == .eous {
+            let bottom = CGFloat(f.chest.y) - 21 - rim
+            side = max(top - bottom, 52 * max(scale, CGFloat(s.chub)) + 2 * rim)
+            if crop == .badge { side *= 1.14 }
+            top = (top + bottom + side) / 2
+        } else {
+            side = 68 * scale + 2 * rim
+            top = max(top, CGFloat(f.head.y) + side * 0.56)
+        }
+        let rect = CGRect(x: CGFloat(f.head.x) - side / 2, y: top - side, width: side, height: side)
+        return Renderer.shared.image(f, crop: rect, scale: px / side)
     }
 
     /// The head in a round badge. Its middle is the picture's middle, so text beside it lines up.
@@ -33,6 +61,7 @@ enum Still {
         let r = CGRect(x: 0, y: 0, width: px, height: px); c.interpolationQuality = .high
         c.addEllipse(in: r); c.clip(); c.setFillColor(NSColor(hex: look.badge).cgColor); c.fill(r)
         if s.animal == .picture { if let i = Sticker.image(s) { c.draw(i, in: r.insetBy(dx: r.width * 0.12, dy: r.width * 0.12)) } }
+        else if s.animal.bodyPlan == .biped { if let i = robotImage(s, px: CGFloat(px), crop: .badge) { c.draw(i, in: r) } }
         else {
             let side: CGFloat = s.animal == .bunny ? 124 : 96, y: CGFloat = s.animal == .bunny ? 78 : 74
             if let i = image(s, act: .sit, heading: -1.75, scale: CGFloat(px) / side, crop: CGRect(x: 120 - side / 2, y: y, width: side, height: side), shadow: 0, tweak: { $0.headPitch = 0.3; $0.headRoll = 0.1; $0.eyeOpen = 1; $0.earBack = 0; $0.tailSide = 0; $0.tailUp = 0 }) { c.draw(i, in: r) }
@@ -49,6 +78,7 @@ enum Still {
         let g = CGGradient(colorsSpace: nil, colors: [NSColor(hex: look.icon.0).cgColor, NSColor(hex: look.icon.1).cgColor] as CFArray, locations: nil)!
         c.drawLinearGradient(g, start: CGPoint(x: 0, y: 924), end: CGPoint(x: 0, y: 100), options: [])
         if s.animal == .picture { if let i = Sticker.image(s) { c.draw(i, in: r.insetBy(dx: 110, dy: 110)) } }
+        else if s.animal.bodyPlan == .biped { if let i = robotImage(s, px: 824 * S) { c.draw(i, in: r) } }
         else {
             let side: CGFloat = s.animal == .bunny ? 132 : 95
             if let i = image(s, act: .sit, heading: -1.85, scale: 824 * S / side * 1, crop: CGRect(x: 120 - side / 2, y: 58 + 22, width: side, height: side), shadow: 0, tweak: { $0.headRoll = 0.1; $0.headPitch = 0.3; $0.tailSide = 0; $0.tailUp = 0; $0.eyeOpen = 1; $0.earBack = 0 }) { c.draw(i, in: r) }

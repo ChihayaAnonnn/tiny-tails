@@ -33,8 +33,58 @@ enum Bit {
         func line(_ p: Path, _ k: Color, _ w: CGFloat) { c.stroke(p, with: .color(k), style: StrokeStyle(lineWidth: w, lineCap: .round, lineJoin: .round)) }
         func curve(_ a: CGPoint, _ b: CGPoint, _ d: CGPoint, _ e: CGPoint) -> Path { Path { $0.move(to: a); $0.addCurve(to: e, control1: b, control2: d) } }
         func paw(_ z: CGFloat, _ k: Color) {
+            if s.animal.bodyPlan == .biped {
+                Bit.face(c, 26, 29, z, s)
+                return
+            }
             var h = c; h.translateBy(x: 26, y: 27); h.scaleBy(x: z, y: z)
             for (x, y, rx, ry) in [(0, 7, 13, 10.5), (-15, -4, 4.8, 6.5), (-5.5, -12, 4.8, 6.5), (5.5, -12, 4.8, 6.5), (15, -4, 4.8, 6.5)] as [(CGFloat, CGFloat, CGFloat, CGFloat)] { h.fill(oval(x, y, rx, ry), with: .color(k)); h.stroke(oval(x, y, rx, ry), with: rim, lineWidth: 1) }
+        }
+        if s.animal.bodyPlan == .biped {
+            let trim = Color.hex(s.accessoryColor)
+            switch self {
+            case .eyeSize, .pupilSize:
+                Bit.visor(c, 26, 26, 1.26, self == .eyeSize ? 0.6 + f * 0.8 : CGFloat(s.eyeSize), s)
+                return
+            case .ears:
+                if s.animal == .eous {
+                    Bit.earPair(c, 26, 42, 1.42, 11 + 15 * f, s)
+                    return
+                }
+                let tip = CGPoint(x: 26, y: 29 - 18 * f)
+                line(Path { $0.move(to: CGPoint(x: 26, y: 40)); $0.addLine(to: tip) }, dark, 3.5)
+                let ball = oval(tip.x, tip.y, 7, 7), base = oval(26, 40, 12, 5)
+                c.fill(ball, with: .color(trim)); c.stroke(ball, with: rim, lineWidth: 1)
+                c.fill(base, with: .color(fur)); c.stroke(base, with: rim, lineWidth: 1)
+                return
+            case .pawSize:
+                let k = 0.60 + 0.54 * f
+                let shoe = Path(roundedRect: CGRect(x: 26 - 17 * k, y: 27 - 6 * k, width: 34 * k, height: 17 * k), cornerRadius: 8 * k)
+                let cuff = Path(roundedRect: CGRect(x: 26 - 17 * k, y: 27 - 14 * k, width: 19 * k, height: 18 * k), cornerRadius: 5 * k)
+                c.fill(cuff, with: .color(trim)); c.stroke(cuff, with: rim, lineWidth: 1)
+                c.fill(shoe, with: .color(fur)); c.stroke(shoe, with: rim, lineWidth: 1)
+                return
+            case .coat:
+                if s.animal == .eous {
+                    c.fill(Path(roundedRect: CGRect(x: 7, y: 10, width: 38, height: 32), cornerRadius: 9), with: .color(two))
+                    Bit.scarf(c, 26, 10, 1.1, s)
+                    return
+                }
+                let parcel = Path(roundedRect: CGRect(x: 5, y: 10, width: 42, height: 32), cornerRadius: 6)
+                c.fill(parcel, with: .color(two)); line(parcel, fur, 3)
+                line(Path { $0.addLines([CGPoint(x: 7, y: 14), CGPoint(x: 26, y: 28), CGPoint(x: 45, y: 14)]) }, trim, 3.5)
+                return
+            case .body where s.animal == .eous:
+                let width = 23 + 18 * f
+                for x in [26 - width / 4, 26 + width / 4] {
+                    let leg = Path(roundedRect: CGRect(x: x - 4, y: 31, width: 8, height: 13), cornerRadius: 3)
+                    c.fill(leg, with: .color(fur)); c.stroke(leg, with: rim, lineWidth: 1)
+                }
+                c.fill(Path(roundedRect: CGRect(x: 26 - width / 2, y: 10, width: width, height: 26), cornerRadius: 7), with: .color(two))
+                Bit.scarf(c, 26, 10, width / 34, s)
+                return
+            default: break
+            }
         }
         switch self {
         case .eyeSize: let r = 8 + 13 * f; c.fill(oval(26, 26, r, r), with: .color(.hex(s.eye))); c.stroke(oval(26, 26, r, r), with: rim, lineWidth: 1.5); c.fill(oval(26, 26, r * 0.6, r * 0.6), with: .color(dark)); c.fill(oval(28 + 3 * f, 23 - 3 * f, 2 + 2 * f, 2 + 2 * f), with: .color(.white))
@@ -57,6 +107,7 @@ enum Bit {
             let top: CGFloat = self == .legLength ? 22 - 16 * f : 10
             let leg = Path(roundedRect: CGRect(x: 24 - width / 2, y: top, width: width, height: 44 - top), cornerRadius: width / 2)
             c.fill(leg, with: .color(fur)); c.stroke(leg, with: rim, lineWidth: 1)
+            if s.animal == .eous { return }
             let foot = oval(28, 39, width / 2 + 4, 7)
             c.fill(foot, with: .color(fur)); c.stroke(foot, with: rim, lineWidth: 1)
         case .size, .pawSize: paw(0.45 + 0.6 * f, fur)
@@ -72,8 +123,68 @@ enum Bit {
             for p in [b, d] { line(p, .black.opacity(0.2), 6); line(p, k, 4); c.fill(p, with: .color(k)) }; c.fill(oval(26, 26, 6, 6), with: .color(k)); c.stroke(oval(26, 26, 6, 6), with: .color(.black.opacity(0.35)), lineWidth: 1.5)
         }
     }
+    /// Asymmetric ears and the overlapping scarf stay legible at switch size.
+    private static func earPair(_ g: GraphicsContext, _ x: CGFloat, _ y: CGFloat, _ z: CGFloat, _ length: CGFloat, _ s: Style) {
+        for side in [-1, 1] as [CGFloat] {
+            var h = g; h.translateBy(x: x, y: y); h.scaleBy(x: z, y: z)
+            h.translateBy(x: side * 6.2, y: 0); h.rotate(by: .radians(side * 0.25))
+            let ear = Path(roundedRect: CGRect(x: -4.5, y: -length, width: 9, height: length), cornerRadius: 4.5)
+            h.fill(ear, with: .color(.hex(side < 0 ? s.fur2 : s.fur))); h.stroke(ear, with: .color(.black.opacity(0.28)), lineWidth: 0.9)
+            h.fill(Path(roundedRect: CGRect(x: -2.6, y: 1.8 - length, width: 5.2, height: length - 5.5), cornerRadius: 2.6), with: .color(.hex(s.inner)))
+            h.fill(Path(ellipseIn: CGRect(x: -1.6, y: 2.8 - length, width: 3.2, height: 3.2)), with: .color(.hex("BFC6CA")))
+        }
+    }
+    private static func scarf(_ g: GraphicsContext, _ x: CGFloat, _ y: CGFloat, _ z: CGFloat, _ s: Style) {
+        var h = g; h.translateBy(x: x, y: y); h.scaleBy(x: z, y: z)
+        let fabric = Path {
+            $0.addLines([CGPoint(x: -17, y: 0), CGPoint(x: 17, y: 0), CGPoint(x: 17, y: 3),
+                         CGPoint(x: -2, y: 13), CGPoint(x: -17, y: 5)])
+            $0.closeSubpath()
+        }
+        h.fill(fabric, with: .color(.hex(s.accessoryColor)))
+        h.stroke(fabric, with: .color(.black.opacity(0.22)), lineWidth: 0.8)
+        h.rotate(by: .degrees(-7))
+        h.stroke(Path(roundedRect: CGRect(x: -10, y: 0, width: 4, height: 7), cornerRadius: 1.5), with: .color(.white), lineWidth: 1.7)
+        h.fill(Path(CGRect(x: -3, y: 0, width: 2, height: 8)), with: .color(.white))
+    }
+    private static func visor(_ g: GraphicsContext, _ x: CGFloat, _ y: CGFloat, _ z: CGFloat, _ size: CGFloat, _ s: Style) {
+        var h = g; h.translateBy(x: x, y: y); h.scaleBy(x: z, y: z)
+        let screen = CGRect(x: -16, y: -10, width: 32, height: 20)
+        if s.animal == .eous {
+            h.fill(Path(roundedRect: screen, cornerRadius: 9), with: .color(.hex(s.pupil)))
+            for m in [-7, 7] as [CGFloat] {
+                let radius = 3.8 * size
+                let ring = CGRect(x: m - radius, y: -radius, width: 2 * radius, height: 2 * radius)
+                h.stroke(Path(ellipseIn: ring), with: .color(.hex(s.eye)), lineWidth: 1.85 * size)
+            }
+            return
+        }
+        h.fill(Path(roundedRect: screen, cornerRadius: 8), with: .color(.hex(s.pupil)))
+        for m in [-6.5, 6.5] as [CGFloat] {
+            let eye = CGRect(x: m - 2.5 * size, y: -5 * size, width: 5 * size, height: 10 * size)
+            h.fill(Path(roundedRect: eye, cornerRadius: 2.5 * size), with: .color(.hex(s.eye)))
+        }
+    }
     static func face(_ g: GraphicsContext, _ x: CGFloat, _ y: CGFloat, _ z: CGFloat, _ s: Style) {
         var h = g; h.translateBy(x: x, y: y); h.scaleBy(x: z, y: z)
+        if s.animal == .eous {
+            earPair(h, 0, -5, 1, 19, s)
+            let shell = Path(roundedRect: CGRect(x: -18, y: -13, width: 36, height: 28), cornerRadius: 14)
+            h.fill(shell, with: .color(.hex(s.fur))); h.stroke(shell, with: .color(.black.opacity(0.25)), lineWidth: 1)
+            visor(h, 0, 2, 0.94, CGFloat(s.eyeSize), s)
+            scarf(h, 0, 8.5, 0.82, s)
+            return
+        }
+        if s.animal == .pip {
+            let trim = GraphicsContext.Shading.color(.hex(s.accessoryColor))
+            h.fill(Path(CGRect(x: -1.4, y: -21, width: 2.8, height: 9)), with: .color(.hex(s.pupil)))
+            h.fill(Path(ellipseIn: CGRect(x: -4, y: -25, width: 8, height: 8)), with: trim)
+            h.fill(Path(roundedRect: CGRect(x: -22, y: -6, width: 44, height: 13), cornerRadius: 5), with: trim)
+            let frame = Path(roundedRect: CGRect(x: -19, y: -14, width: 38, height: 28), cornerRadius: 11)
+            h.fill(frame, with: .color(.hex(s.fur))); h.stroke(frame, with: .color(.black.opacity(0.2)), lineWidth: 1)
+            visor(h, 0, 0, 1, CGFloat(s.eyeSize), s)
+            return
+        }
         let e = Path { $0.addLines([(-17, -2), (-14, -23), (-3, -13), (3, -13), (14, -23), (17, -2)].map { CGPoint(x: $0.0, y: $0.1) }); $0.closeSubpath() }, o = Path(ellipseIn: CGRect(x: -18, y: -15, width: 36, height: 30))
         for (p, k, w) in [(e, Color.black.opacity(0.22), 5.0), (o, .black.opacity(0.22), 2.4), (e, .hex(s.fur), 3)] { h.stroke(p, with: .color(k), style: StrokeStyle(lineWidth: w, lineJoin: .round)) }
         h.fill(e, with: .color(.hex(s.fur))); h.fill(o, with: .color(.hex(s.fur)))
@@ -209,9 +320,17 @@ struct PlayToggle: ToggleStyle {
 struct ModePicker: View {
     @ObservedObject var model: Model
 
+    static func autonomousHint(_ character: Animal) -> String {
+        switch character.bodyPlan {
+        case .sticker: return "mode.stickerHint"
+        case .biped: return "mode.robotHint"
+        case .quadruped: return "mode.autonomousHint"
+        }
+    }
+
     private func choice(_ mode: PetMode, _ key: String, _ symbol: String) -> some View {
         let selected = model.mode == mode, look = model.look
-        let hint = L(key + "Hint")
+        let hint = L(mode == .autonomous ? Self.autonomousHint(model.current.animal) : key + "Hint")
         return Button {
             if !selected { model.mode = mode }
         } label: {
@@ -228,7 +347,7 @@ struct ModePicker: View {
     var body: some View {
         HStack(spacing: 3) {
             choice(.pointer, "mode.pointer", "cursorarrow")
-            choice(.autonomous, "mode.autonomous", "pawprint.fill")
+            choice(.autonomous, "mode.autonomous", model.current.animal.bodyPlan == .biped ? "figure.walk" : "pawprint.fill")
         }.padding(3).background(Capsule().fill(.black.opacity(0.065)))
     }
 }
@@ -256,6 +375,16 @@ struct Tiles: View {
 }
 
 // ---- languages
+extension Animal {
+    var greetingKey: String {
+        switch self {
+        case .pip: return "word.beep"
+        case .eous: return "word.enna"
+        default: return "word.meow"
+        }
+    }
+}
+
 /// A speech bubble with a tail.
 struct Bubble: Shape {
     func path(in r: CGRect) -> Path {
@@ -263,11 +392,14 @@ struct Bubble: Shape {
         return Path(roundedRect: b, cornerRadius: min(13, b.height / 2)).union(Path { $0.addLines([CGPoint(x: b.minX + b.width * 0.24, y: b.maxY - 3), CGPoint(x: b.minX + b.width * 0.2, y: r.maxY), CGPoint(x: b.minX + b.width * 0.42, y: b.maxY - 3)]); $0.closeSubpath() })
     }
 }
-/// Every language shows how its cats say hello.
+/// Every language shows a sample greeting.
 struct LanguagePicker: View {
     @ObservedObject var model: Model
     var close: () -> Void
-    private func say(_ l: Language?) -> String { l?.texts["word.meow"] ?? Lang.english?.texts["word.meow"] ?? "MEOW!" }
+    private func say(_ l: Language?) -> String {
+        let key = model.current.animal.greetingKey
+        return l?.texts[key] ?? Lang.english?.texts[key] ?? L(key)
+    }
     private func card(_ id: String, _ word: String, _ name: String) -> some View {
         let on = model.language == id
         return Button { model.language = id; close() } label: {

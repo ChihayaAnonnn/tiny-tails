@@ -33,7 +33,7 @@ enum Act: String, CaseIterable, Identifiable {
     }
 }
 
-/// Joint positions in cat space: x forward, y left, z up, in units where a standing cat is about 100 tall.
+/// Character-local joints: x forward, y left, z up. For bipeds fl/fr are hands and hl/hr are boots.
 /// Plain floats only, so the springs can walk over the memory.
 struct Pose {
     var hip = V3(-17, 0, 33), chest = V3(11, 0, 34), head = V3(23, 0, 58)
@@ -94,10 +94,11 @@ struct Pose {
 
 enum EyeMode: Float { case open = 0, happy = 1, closed = 2, dizzy = 3 }
 
-/// Turns "what the cat is doing" into a pose, blending smoothly between moves.
+/// Turns a character's action into a pose, blending smoothly between moves.
 final class Animator {
     private(set) var strategy = RigRegistry.forSpecies(.cat)
     private(set) var tail: TailMotion?
+    private(set) var eousFlex: EousFlex?
     private(set) var cape = CapeMotion()
     var brace: WindowPose?
     var species = Animal.cat {
@@ -111,6 +112,7 @@ final class Animator {
             motion = .still
             pose = target()
             tail = strategy.createTailMotion()
+            eousFlex = species == .eous ? EousFlex(pose, heading + spin) : nil
             cape = CapeMotion()
         }
     }
@@ -171,6 +173,7 @@ final class Animator {
         pose = target()
         motion = .still
         tail?.reset(pose, heading + spin)
+        if species == .eous { eousFlex = EousFlex(pose, heading + spin) }
         cape = CapeMotion(phase: time * (4 + 13 * wind))
     }
     func seek(_ x: Float) {
@@ -215,6 +218,7 @@ final class Animator {
         }
         if act != .roll { pose.tailUp = max(-0.35, pose.tailUp); pose.tailCurl = max(-0.12, pose.tailCurl) }
         tail?.step(pose, heading + spin, dt)
+        eousFlex?.step(pose, heading + spin, dt)
         cape.step(dt, heading + spin, motion.chest.z + motion.lift, push, wind)
     }
 
@@ -239,8 +243,12 @@ final class Animator {
     }
 
     var viewSide: Float { cos(heading) <= 0 ? 1 : -1 }
+    var blinking: Bool { time > blinkAt }
+    var twitching: Bool { time > twitchAt }
 
-    private func target() -> Pose {
+    private func target() -> Pose { strategy.target(self) }
+
+    func quadrupedTarget(_ strategy: AnimalRig) -> Pose {
         var p = strategy.rest(time)
         // Blend the stylized leg shape with the rest of the pose during transitions.
         p.legBend = act == .run ? 0.57 : 0.37
@@ -311,8 +319,8 @@ final class Animator {
             p.headYaw += bend * 0.35; p.headRoll -= bend * 0.16; p.head.y += bend * 3; p.hip.y -= bend * 2
         }
         if [.idle, .sit, .walk, .loading, .play].contains(act) {
-            if time > blinkAt { p.eyeOpen = 0 }
-            if time > twitchAt { p.earBack += 0.3 }
+            if blinking { p.eyeOpen = 0 }
+            if twitching { p.earBack += 0.3 }
         }
         strategy.finishPose(&p, act, time)
         if brace?.edge == .bottom {

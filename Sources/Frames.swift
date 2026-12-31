@@ -77,7 +77,7 @@ struct FrameCache {
             simd_abs(a - b).max() <= delta
         }
         let u = f.u, v = g.u
-        guard f.prims.count == g.prims.count, u.p1.z != 3, u.p3 == v.p3,
+        guard f.prims.count == g.prims.count, f.spine == g.spine, u.p1.z != 3, u.p3 == v.p3,
               near(u.headC, v.headC, d), near(u.headF, v.headF, 0.001),
               near(u.headL, v.headL, 0.001), near(u.headU, v.headU, 0.001),
               near(u.p1, v.p1, 0.001), near(u.p2, v.p2, 0.001) else { return false }

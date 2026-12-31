@@ -41,6 +41,9 @@ static float ground(float2 p, int n, constant U &u, constant Prim *pr) {
     return u.p3.x * (.85 * (1 - smoothstep(-12.0, 9.0, S)) + .75 * (1 - smoothstep(-5.0, 8.0, contact)));
 }
 
+\(pipShader)
+\(eousShader)
+
 static float4 shade(float2 at, constant U &u, constant Prim *pr, bool center, thread uint4 &candidates) {
     float s = u.view.x, aa = 1.3 / s;
     float2 p = float2(at.x, u.view.y - at.y) / s;
@@ -51,6 +54,7 @@ static float4 shade(float2 at, constant U &u, constant Prim *pr, bool center, th
     // by at most the sample displacement. Reserve twice the furthest tap's
     // radius (0.396 pixels) plus a rounding margin for comparing two fields.
     float margin = .8 / s + .05;
+    bool isPip = u.p3.w == \(Int(RigMaterial.pip.rawValue));
     for (int i = 0; i < n; i++) {
         constant Prim &q = pr[i];
         uint bit = 1u << (i & 31);
@@ -66,6 +70,16 @@ static float4 shade(float2 at, constant U &u, constant Prim *pr, bool center, th
         if (center && d <= limit) candidates[i >> 5] |= bit;
         D = smin(D, d, q.up.w);
         float2 ba = q.b.xy - q.a.xy; float t = clamp(dot(p - q.a.xy, ba) / max(dot(ba, ba), 1e-3), 0.0, 1.0);
+        // Pip paints the screen in 3D. On an oblique capsule, the nearest
+        // surface along the viewing ray is offset from the 2D closest point.
+        if (isPip && d < 0 && q.a.w == q.b.w) {
+            float dz = q.b.z - q.a.z, axis2 = dot(ba,ba);
+            if (axis2 > 1e-5) {
+                float area = cross2(ba, p-q.a.xy);
+                float h2 = q.a.w*q.a.w - area*area / axis2;
+                t = clamp((dot(p-q.a.xy, ba) + dz * sqrt(max(0.0,h2) * axis2 / (axis2+dz*dz))) / axis2, 0.0, 1.0);
+            } else t = dz > 0 ? 1.0 : 0.0;
+        }
         float r = mix(q.a.w, q.b.w, t), z = mix(q.a.z, q.b.z, t);
         int part = int(q.info.x);
         if (d < nearest) { nearest = d; near = i; nt = t; }
@@ -87,6 +101,10 @@ static float4 shade(float2 at, constant U &u, constant Prim *pr, bool center, th
     if (inside == 0) return background;
     if (best < -9e3) { win = near; wt = nt; }
     constant Prim &w = pr[win];
+    if (isPip) {
+        float3 c = pipColour(float3(p,best), nrm, aa, w, u);
+        return background * (1 - inside) + float4(c,1) * inside;
+    }
     int part = int(w.info.x), pat = int(u.p1.x);
     float T = mix(w.info.y, w.info.z, wt), dorsal = dot(nrm, w.up.xyz);
     float3 vF = u.headF.xyz, vL = u.headL.xyz, vU = u.headU.xyz;
@@ -248,7 +266,7 @@ final class Renderer {
     static let shared = Renderer()
     let device: MTLDevice
     private let queue: MTLCommandQueue
-    private let pipe: MTLRenderPipelineState
+    private let pipe, eousPipe: MTLRenderPipelineState
 
     private init() {
         guard let d = MTLCreateSystemDefaultDevice(), let q = d.makeCommandQueue() else { fatalError("Metal is not available on this Mac") }
@@ -259,6 +277,8 @@ final class Renderer {
             pd.vertexFunction = lib.makeFunction(name: "vs"); pd.fragmentFunction = lib.makeFunction(name: "fs")
             pd.colorAttachments[0].pixelFormat = .bgra8Unorm
             pipe = try d.makeRenderPipelineState(descriptor: pd)
+            pd.fragmentFunction = lib.makeFunction(name: "eousFS")
+            eousPipe = try d.makeRenderPipelineState(descriptor: pd)
         } catch { fatalError("Shader: \(error)") }
     }
 
@@ -275,8 +295,15 @@ final class Renderer {
             u.view.x = scale; u.view.y = Float(tex.height); u.view.z = Float(bounds.prims.count)
             u.headC.x -= offset.x; u.headC.y -= offset.y; u.shadow = bounds.shadow
             e.setScissorRect(MTLScissorRect(x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height))
-            e.setRenderPipelineState(pipe)
+            e.setRenderPipelineState(u.p3.w == RigMaterial.eous.rawValue ? eousPipe : pipe)
             e.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
+            if u.p3.w == RigMaterial.eous.rawValue {
+                guard f.spine.count == EousFlex.spineSegments + 1 else {
+                    e.endEncoding()
+                    return nil
+                }
+                f.spine.withUnsafeBytes { e.setFragmentBytes($0.baseAddress!, length: $0.count, index: 2) }
+            }
             let bytes = MemoryLayout<BoundedPrim>.stride * bounds.prims.count
             guard let buf = device.makeBuffer(bytes: bounds.prims, length: bytes, options: .storageModeShared) else {
                 e.endEncoding()

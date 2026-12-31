@@ -17,14 +17,24 @@ struct Pill: ButtonStyle {
 
 enum Thumbs {
     private static var cache: [String: NSImage] = [:]
-    static func image(_ s: Style, _ side: CGFloat = 72) -> NSImage {
-        var k = s; k.id = ""; k.name = ""; let key = "\(side) \(k)"; if let i = cache[key] { return i }
+    static func image(_ s: Style, _ side: CGFloat = 72, expression: Act? = nil) -> NSImage {
+        var k = s; k.id = ""; k.name = ""
+        let key = "\(expression?.rawValue ?? "") \(side) \(k)"; if let i = cache[key] { return i }
         if cache.count > 220 { cache.removeAll() }
-        let i = draw(s, side); cache[key] = i; return i
+        let i = draw(s, side, expression: expression)
+        cache[key] = i; return i
     }
-    static func draw(_ s: Style, _ side: CGFloat) -> NSImage {
-        let crop = s.animal == .picture ? CGRect(x: 52, y: 40, width: 136, height: 136) : CGRect(x: 52, y: 38, width: 142, height: 142)
-        return Still.image(s, heading: -2.2, scale: 2 * side / crop.width, crop: crop).map { NSImage(cgImage: $0, size: NSSize(width: side, height: side)) } ?? NSImage()
+    static func draw(_ s: Style, _ side: CGFloat, expression: Act? = nil) -> NSImage {
+        let image: CGImage?
+        if let expression {
+            image = Still.robotImage(s, px: 2 * side, expression: expression)
+        } else if s.animal == .eous {
+            image = Still.robotImage(s, px: 2 * side, crop: .gallery)
+        } else {
+            let crop = s.animal == .picture ? CGRect(x: 52, y: 40, width: 136, height: 136) : CGRect(x: 52, y: 38, width: 142, height: 142)
+            image = Still.image(s, heading: -2.2, scale: 2 * side / crop.width, crop: crop)
+        }
+        return image.map { NSImage(cgImage: $0, size: NSSize(width: side, height: side)) } ?? NSImage()
     }
 }
 
@@ -93,7 +103,7 @@ struct Studio: View {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(s.title).font(.system(size: 23, weight: .bold, design: .rounded)).help(s.title)
-                        Text(s.animal == .picture ? s.animal.label : s.animal.label + " · " + s.pattern.label)
+                        Text(s.animal.bodyPlan == .quadruped ? s.animal.label + " · " + s.pattern.label : s.animal.label)
                             .font(.system(size: 12)).foregroundStyle(model.look.soft)
                     }.lineLimit(1).minimumScaleFactor(0.8)
                     Spacer(minLength: 0)
@@ -124,10 +134,11 @@ struct Studio: View {
         let columns = Array(repeating: GridItem(.flexible(), spacing: 5), count: 6)
         return LazyVGrid(columns: columns, spacing: 5) {
             ForEach(Act.allCases) { a in
-                let hero = a == .bothPaws && s.animal != .picture && s.power != .none
-                let hint = hero ? a.label + " · " + s.power.label : a.label
+                let hero = a == .bothPaws && s.animal.bodyPlan == .quadruped && s.power != .none
+                let title = a.title(for: s.animal)
+                let hint = hero ? title + " · " + s.power.label : title
                 Button { play(a) } label: {
-                    ActionLabel(title: a.label, icon: a.symbol, look: model.look, selected: stage.demo == nil && stage.act == a)
+                    ActionLabel(title: title, icon: a.symbol(for: s.animal), look: model.look, selected: stage.demo == nil && stage.act == a)
                 }.buttonStyle(.plain).help(hint).accessibilityHint(hint)
             }
             Button { stage.bones.toggle() } label: {
@@ -160,11 +171,11 @@ struct Studio: View {
         }.padding(2).background(Capsule().fill(.black.opacity(0.08)))
     }
 
-    /// The cat says hello in the language it speaks. People who can't read the current one still find it by its name.
+    /// The character says hello in the selected language.
     private var languages: some View {
         Button { speaking.toggle() } label: {
             HStack(spacing: 6) {
-                Text(L("word.meow")).font(.system(size: 11.5, weight: .black, design: .rounded)).lineLimit(1).padding(.horizontal, 9).padding(.bottom, 6).frame(height: 28).background(Bubble().fill(.white)).background(Bubble().stroke(.black.opacity(0.14), lineWidth: 1)).offset(y: 2)
+                Text(L(model.current.animal.greetingKey)).font(.system(size: 11.5, weight: .black, design: .rounded)).lineLimit(1).padding(.horizontal, 9).padding(.bottom, 6).frame(height: 28).background(Bubble().fill(.white)).background(Bubble().stroke(.black.opacity(0.14), lineWidth: 1)).offset(y: 2)
                 Text(Lang.now?.name ?? "English").font(.system(size: 13, weight: .semibold)).lineLimit(1).frame(maxWidth: 110)
             }.fixedSize().contentShape(Rectangle())
         }.buttonStyle(.plain).foregroundStyle(.black).padding(.horizontal, 6).accessibilityLabel(L("language.title") + ": " + (Lang.now?.name ?? "English"))
@@ -225,12 +236,24 @@ private struct StudioBadge: View, Equatable {
 }
 
 private extension Act {
-    var symbol: String {
+    func title(for animal: Animal) -> String {
+        guard animal.bodyPlan == .biped else { return label }
         switch self {
-        case .idle: return "cat"
-        case .walk: return "pawprint"
+        case .leftPaw: return L("move.leftHand")
+        case .rightPaw: return L("move.rightHand")
+        case .bothPaws: return L("move.bothHands")
+        case .purr: return L("move.twirl")
+        default: return label
+        }
+    }
+
+    func symbol(for animal: Animal) -> String {
+        let upright = animal.bodyPlan == .biped
+        switch self {
+        case .idle: return upright ? "pause.circle" : "cat"
+        case .walk: return upright ? "figure.walk" : "pawprint"
         case .run: return "figure.run"
-        case .sit: return "dog"
+        case .sit: return upright ? "chair" : "dog"
         case .loading: return "timer"
         case .sleep: return "moon.zzz"
         case .wake: return "sun.max"
@@ -268,17 +291,26 @@ struct Settings: View {
     @ObservedObject var model: Model
     @ObservedObject var stage: Stage
     @Binding var tab: Int
-    static let tabs: [(key: String, part: Bit?)] = [
-        ("edit.coat", .coat), ("edit.face", .pupilSize), ("edit.shape", .ears),
-        ("edit.extras", .extras), ("edit.sticker", .edge), ("tab.settings", nil)
-    ]
+    private var tabs: [(id: Int, key: String, part: Bit?)] {
+        let robot = model.current.animal.bodyPlan == .biped
+        var items: [(Int, String, Bit?)] = [(0, robot ? "edit.shell" : "edit.coat", .coat)]
+        if model.current.animal != .picture {
+            items.append((1, robot ? "edit.display" : "edit.face", .pupilSize))
+            items.append((2, "edit.shape", .ears))
+            if !robot { items.append((3, "edit.extras", .extras)) }
+        }
+        items.append((4, "edit.sticker", .edge))
+        items.append((5, "tab.settings", nil))
+        return items
+    }
 
     var body: some View {
-        let pic = model.current.animal == .picture, open = pic && (1...3).contains(tab) ? 0 : tab, look = model.look
+        let visible = tabs, open = visible.contains { $0.id == tab } ? tab : 0, look = model.look
         VStack(alignment: .leading, spacing: 9) {
             ModePicker(model: model).padding(.horizontal, 12).padding(.top, 12)
             HStack(spacing: 5) {
-                ForEach(Array(Self.tabs.enumerated()).filter { !pic || !(1...3).contains($0.offset) }, id: \.offset) { i, t in
+                ForEach(visible, id: \.id) { t in
+                    let i = t.id
                     Button { tab = i } label: {
                         VStack(spacing: 2) {
                             if let part = t.part {
@@ -298,7 +330,7 @@ struct Settings: View {
             ScrollView {
                 Group {
                     if open == 5 { CursorSettings(model: model, stage: stage) }
-                    else { StyleEditor(model: model, tab: open) }
+                    else { StyleEditor(model: model, stage: stage, tab: open) }
                 }.padding(.horizontal, 16).padding(.top, 5).padding(.bottom, 14)
             }.id(open == 5 ? model.mode.rawValue : String(open))
         }.background(RoundedRectangle(cornerRadius: 16).fill(look.card))
@@ -307,6 +339,7 @@ struct Settings: View {
 
 struct StyleEditor: View {
     @ObservedObject var model: Model
+    @ObservedObject var stage: Stage
     let tab: Int
     @ViewState private var shown: Style?
     @ViewState private var wait: DispatchWorkItem?       // the pictures on the tiles follow a moment later, so dragging stays smooth
@@ -314,13 +347,32 @@ struct StyleEditor: View {
     private func color(_ t: String, _ k: WritableKeyPath<Style, String>) -> some View {
         Swatches(model: model, label: t, key: k)
     }
+    private var expressions: some View {
+        let animal = model.current.animal
+        let style = shown.flatMap { $0.animal == animal ? $0 : nil } ?? model.current
+        let actions: [(Act, String)]
+        if animal == .eous {
+            actions = [(.idle, L("expression.rings")), (.fall, L("expression.squeeze")),
+                       (.purr, L("expression.happy")), (.sleep, L("expression.closed")), (.loading, Act.loading.label)]
+        } else {
+            actions = [Act.idle, .purr, .sleep, .fall, .loading].map { ($0, $0.title(for: animal)) }
+        }
+        return Tiles(label: L("edit.expressions"), look: model.look, tint: .black, items: actions.map { act, label in
+            .init(id: act.rawValue, label: label, picture: Thumbs.image(style, 46, expression: act),
+                  on: stage.act == act, pick: {
+                      stage.anim.heading = -.pi / 2
+                      stage.play(act)
+                  })
+        }, across: actions.count)
+    }
     private func slider(_ t: String, _ p: Bit, _ k: WritableKeyPath<Style, Float>, _ r: ClosedRange<Double>) -> some View {
         PlaySlider(label: t, part: p, look: model.look, style: model.current, range: r, value: Binding(get: { Double(model.current[keyPath: k]) }, set: { v in model.edit { $0[keyPath: k] = Float(v) } }))
     }
-    private var limbControls: some View {
-        VStack(alignment: .leading, spacing: 6) {
+    private func limbControls(_ animal: Animal) -> some View {
+        let label = animal == .eous ? "edit.legsOnly" : animal == .pip ? "edit.legs" : "edit.limbs"
+        return VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Label(L("edit.limbs"), systemImage: "pawprint.fill")
+                Label(L(label), systemImage: animal.bodyPlan == .biped ? "shoeprints.fill" : "pawprint.fill")
                     .font(.system(size: 13, weight: .bold)).foregroundStyle(model.look.soft)
                 Spacer()
                 Button {
@@ -332,7 +384,9 @@ struct StyleEditor: View {
             Group {
                 slider(L("edit.legLength"), .legLength, \.proportions.length, LimbProportions.lengthRange)
                 slider(L("edit.legThickness"), .legThickness, \.proportions.thickness, LimbProportions.thicknessRange)
-                slider(L("edit.pawSize"), .pawSize, \.proportions.pawSize, LimbProportions.pawRange)
+                if animal != .eous {
+                    slider(L(animal == .pip ? "edit.bootSize" : "edit.pawSize"), .pawSize, \.proportions.pawSize, LimbProportions.pawRange)
+                }
             }.help(L("edit.resetSlider"))
         }
     }
@@ -346,18 +400,30 @@ struct StyleEditor: View {
     private static let powers: [Power: String] = [.none: "circle.slash", .lightning: "bolt.fill", .fire: "flame.fill", .ice: "snowflake", .quake: "mountain.2.fill", .shadow: "cloud.fill", .stars: "sparkles"]
 
     var body: some View {
-        let s = model.current, pic = s.animal == .picture
-        VStack(alignment: .leading, spacing: 13) {
+        let s = model.current, robot = s.animal.bodyPlan == .biped
+        VStack(alignment: .leading, spacing: tab == 0 && s.animal == .eous ? 7 : 13) {
             switch tab {
             case 0:
                 VStack(alignment: .leading, spacing: 5) {
                     field(L("edit.name"), Binding(get: { model.current.title }, set: { v in if v != model.current.title { model.edit { $0.name = v } } }), L("edit.name"))
                     if s.isBuiltin { Text(L("edit.copyNote")).font(.system(size: 11)).foregroundStyle(.black.opacity(0.6)) }
                 }
-                tiles(L("edit.character"), Animal.allCases, s.animal, \.label, { $0.animal = $1; if $1 == .picture, $0.imageFile == nil, $0.emoji.isEmpty { $0.emoji = "🐸" } }) { let old = $0.animal; if $0.word == old.word { $0.word = $1.word }; $0.animal = $1; if $1 == .fox { $0.fluff = 2.4 } else if old == .fox { $0.fluff = 1 } }
-                if pic {
+                tiles(L("edit.character"), Animal.allCases, s.animal, \.label, {
+                    $0.switchCharacter($1)
+                    if $1 == .picture, $0.imageFile == nil, $0.emoji.isEmpty { $0.emoji = "🐸" }
+                }) { $0.switchCharacter($1) }
+                if s.animal == .picture {
                     HStack(alignment: .bottom) { field(L("edit.emoji"), Binding(get: { s.emoji }, set: { v in model.edit { $0.emoji = v.last.map(String.init) ?? ""; $0.imageFile = nil } }), "🐸").frame(width: 90); Button(L("edit.emojiList")) { NSApp.orderFrontCharacterPalette(nil) }.buttonStyle(Pill(look: model.look)) }
                     Button(L("edit.ownPicture")) { model.choosePicture() }.buttonStyle(Pill(look: model.look, fill: .black.opacity(0.08)))
+                } else if s.animal == .eous {
+                    color(L("edit.shellLegs"), \.fur)
+                    color(L("edit.jacketEar"), \.fur2)
+                    color(L("edit.scarf"), \.accessoryColor)
+                    color(L("edit.insideEars"), \.inner)
+                } else if robot {
+                    color(L("edit.mainColour"), \.fur)
+                    color(L("edit.belly"), \.fur2)
+                    color(L("edit.trim"), \.accessoryColor)
                 } else {
                     tiles(L("edit.pattern"), Pattern.allCases, s.pattern, \.label, { $0.pattern = $1 }) { $0.pattern = $1 }
                     color(L("edit.mainColour"), \.fur)
@@ -365,18 +431,27 @@ struct StyleEditor: View {
                     color(L("edit.insideEars"), \.inner)
                 }
             case 1:
-                slider(L("edit.eyeSize"), .eyeSize, \.eyeSize, 0.6...1.4); slider(L("edit.pupilSize"), .pupilSize, \.pupilSize, 0.3...0.95)
-                color(L("edit.eyes"), \.eye); color(L("edit.pupils"), \.pupil)
-                if s.animal == .cat || s.animal == .bunny || s.animal == .bear { Toggle(isOn: bind(\.nose)) { Text(L("edit.nose")).font(.system(size: 12.5, weight: .semibold)) }.toggleStyle(PlayToggle(look: model.look, style: s)) }
+                slider(L("edit.eyeSize"), .eyeSize, \.eyeSize, 0.6...1.4)
+                if robot {
+                    color(L(s.animal == .eous ? "edit.rings" : "edit.leds"), \.eye)
+                    color(L("edit.visor"), \.pupil)
+                    expressions
+                } else {
+                    slider(L("edit.pupilSize"), .pupilSize, \.pupilSize, 0.3...0.95)
+                    color(L("edit.eyes"), \.eye); color(L("edit.pupils"), \.pupil)
+                    if s.animal == .cat || s.animal == .bunny || s.animal == .bear { Toggle(isOn: bind(\.nose)) { Text(L("edit.nose")).font(.system(size: 12.5, weight: .semibold)) }.toggleStyle(PlayToggle(look: model.look, style: s)) }
+                }
             case 2:
                 slider(L("edit.body"), .body, \.chub, 0.8...1.35)
                 slider(L("edit.head"), .head, \.head, 0.8...1.25)
-                slider(L("edit.ears"), .ears, \.ears, 0.5...1.5)
+                slider(L(s.animal == .pip ? "edit.antenna" : "edit.ears"), .ears, \.ears, 0.5...1.5)
                 Divider()
-                limbControls
-                Divider()
-                slider(L("edit.tail"), .tail, \.tail, 0.4...1.3)
-                if s.animal != .bunny && s.animal != .bear { slider(L("edit.fluff"), .fluff, \.fluff, 0.8...3) }
+                limbControls(s.animal)
+                if !robot {
+                    Divider()
+                    slider(L("edit.tail"), .tail, \.tail, 0.4...1.3)
+                    if s.animal != .bunny && s.animal != .bear { slider(L("edit.fluff"), .fluff, \.fluff, 0.8...3) }
+                }
             case 3:
                 tiles(L("edit.wearing"), Accessory.allCases, s.accessory, \.label, { $0.accessory = $1 }) { $0.accessory = $1 }
                 if s.accessory != .none || s.pattern.rawValue >= 6 { color(L("edit.itsColour"), \.accessoryColor) }
@@ -384,8 +459,8 @@ struct StyleEditor: View {
                 if s.power != .none { color(L("edit.powerColour"), \.accent) }
             default:
                 slider(L("edit.edgeWidth"), .edge, \.outlineWidth, 0...2); color(L("edit.edgeColour"), \.outline)
-                field(L("edit.says"), Binding(get: { model.current.says }, set: { v in if v != model.current.says { model.edit { $0.word = String(v.prefix(10)) } } }), L("word.meow"))
-                if s.power == .none { color(L("edit.hearts"), \.accent) }
+                field(L("edit.says"), Binding(get: { model.current.says }, set: { v in if v != model.current.says { model.edit { $0.word = String(v.prefix(10)) } } }), L(s.animal.greetingKey))
+                if s.power == .none { color(L(s.animal == .eous ? "edit.backPort" : "edit.hearts"), \.accent) }
             }
         }.font(.system(size: 12.5)).foregroundStyle(.black).frame(maxWidth: .infinity, alignment: .leading)
         .onChange(of: model.current, initial: true) { _, n in
@@ -431,16 +506,14 @@ struct CursorSettings: View {
     }
 
     @ViewBuilder private var windowControls: some View {
+        note(ModePicker.autonomousHint(model.current.animal))
         if RigRegistry.forSpecies(model.current.animal).canBrace {
-            note("mode.autonomousHint")
             Text(L("mode.preview")).fontWeight(.semibold)
             HStack(spacing: 6) {
                 previewChoice("mode.previewSide", .left)
                 previewChoice("mode.previewTop", .top)
                 previewChoice("mode.previewBottom", .bottom)
             }
-        } else {
-            note("mode.stickerHint")
         }
         Divider()
     }
@@ -480,7 +553,9 @@ struct CursorSettings: View {
             Divider()
             if pointer {
                 Text(L("cursor.reactsTitle")).font(.system(size: 12.5, weight: .bold))
-                Text(["click", "drag", "scroll", "volume", "gentle", "hard", "opening", "alone"].map { L("reacts.\($0)") }.joined(separator: "\n")).font(.system(size: 12)).lineSpacing(4).foregroundStyle(.black.opacity(0.65))
+                let upright = model.current.animal.bodyPlan == .biped
+                let cues = [upright ? "tap" : "click", upright ? "hold" : "drag", "scroll", "volume", upright ? "twirl" : "gentle", "hard", "opening", "alone"]
+                Text(cues.map { L("reacts.\($0)") }.joined(separator: "\n")).font(.system(size: 12)).lineSpacing(4).foregroundStyle(.black.opacity(0.65))
             }
             Text(L("cursor.shortcut", ["keys": "Control-Option-Command-C"])).font(.system(size: 12)).foregroundStyle(.black.opacity(0.65))
         }.font(.system(size: 12.5, weight: .medium)).foregroundStyle(.black).frame(maxWidth: .infinity, alignment: .leading)

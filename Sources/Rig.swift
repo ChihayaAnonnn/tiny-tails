@@ -20,25 +20,32 @@ struct Uniforms {
     var line = SIMD4<Float>(), inner = SIMD4<Float>(), acc = SIMD4<Float>()
     var p1 = SIMD4<Float>()         // pattern, outline width, eye mode, eye open
     var p2 = SIMD4<Float>()         // mouth, spinner (-1 = none), nose, eye size
-    var p3 = SIMD4<Float>()         // shadow alpha, pupil size, animal, unused
+    var p3 = SIMD4<Float>()         // shadow alpha, pupil size, animal, material family
     var shadow = SIMD4<Float>()     // projected ground shadow bounds
 }
-enum Part: Float { case body = 0, neck, head, foreleg, forelow, hindleg, hindlow, paw, ear, tail, acc, white, muzzle }
+// Material is independent of the skeleton. Value 1 is reserved by the existing accessory shader.
+enum RigMaterial: Float { case fur = 0, pip = 2, eous = 3 }
+
+enum Part: Float {
+    case body = 0, neck, head, foreleg, forelow, hindleg, hindlow, paw, ear, tail, acc, white, muzzle
+    case joint, trim, receiver, mitten, aerial, satchel, ribbon, knot, port
+}
 
 struct RigFrame {
     var prims: [Prim] = []
     var u = Uniforms()
     var head = V2(), earTop = V2(), mouth = V2(), footing = V2()
-    // Four limbs, tail, spine, then left and right ear, all in canvas coordinates.
+    // The first four paths end at the two hands and two feet. Other paths
+    // are for drawing only, so a missing tail or a single aerial is valid.
     var bones: [[V2]] = []
+    var spine: [SIMD4<Float>] = []
     var cape: [V2]?
-
-    var tailTip: V2 { bones[4].last! }
+    var chest = V2(), hip = V2()
+    var tailEnd: V2?, leftEar: V2?, rightEar: V2?
+    var tailTip: V2 { tailEnd ?? hip }
     var hem: V2 { cape?.last ?? tailTip }
-    var chest: V2 { bones[5][2] }
-    var hip: V2 { bones[5][0] }
     var hindFeet: V2 { (bones[2].last! + bones[3].last!) * 0.5 }
-    func earTip(_ left: Bool) -> V2 { bones[left ? 6 : 7].last! }
+    func earTip(_ left: Bool) -> V2 { (left ? leftEar : rightEar) ?? earTop }
     func paw(_ act: Act) -> V2 {
         switch act {
         case .leftPaw: return bones[0].last!
@@ -57,13 +64,13 @@ func rigFrame(_ a: Animator, _ s: Style) -> RigFrame {
 func buildRig(_ a: Animator, style s: Style, spinner: Float = -1, shadow: Float = 1,
               tweak: ((inout Pose) -> Void)? = nil) -> RigFrame {
     var p = a.pose
-    if a.act == .bothPaws && s.animal != .picture {
+    if a.act == .bothPaws && s.animal.bodyPlan == .quadruped {
         HeroMoves.strike(&p, s.power, a.t, a.viewSide)
     }
     tweak?(&p)
     var ground = shadow
     if let contact = a.brace, contact.edge == .bottom { ground *= 1 - contact.grip }
-    let rig = Rig(p, a.heading + a.spin, s, a.tail, a.brace)
+    let rig = Rig(p, a.heading + a.spin, s, a.tail, a.brace, a.eousFlex)
     return rig.run(a.strategy, s, a.eyes, spinner, a.time, ground, a.wind, a.cape)
 }
 
@@ -76,8 +83,10 @@ func buildRig(_ pose: Pose, style s: Style, heading: Float, eyes: EyeMode, spinn
 
 final class Rig {
     var out = RigFrame()
+    var material = RigMaterial.fur
     let pose: Pose
     let tailMotion: TailMotion?
+    let eousFlex: EousFlex?
     private let projection: Projection
     let limbs: LimbProportions
     private let contact: WindowPose?
@@ -87,14 +96,20 @@ final class Rig {
     var rolling: Bool { projection.rolling }
 
     fileprivate init(_ source: Pose, _ heading: Float, _ style: Style,
-                     _ tail: TailMotion? = nil, _ contact: WindowPose? = nil) {
+                     _ tail: TailMotion? = nil, _ contact: WindowPose? = nil, _ flex: EousFlex? = nil) {
+        eousFlex = flex
         limbs = style.proportions
         animal = style.animal
         self.contact = contact
         // Keep the simulation in species units. Raise the shoulder and hip above
         // planted feet, with less extension in a crouch or when curled up.
         var p = source
-        if limbs.length != 1 && animal != .picture {
+        if animal.bodyPlan == .biped {
+            // Vary the suspension height without stretching the shell or moving the soles.
+            let rise = (limbs.length - 1) * clamp(p.hip.z - 6, 0, 18) * (1 - clamp01(p.tuck))
+            p.hip.z += rise; p.chest.z += rise; p.head.z += rise
+            p.fl.z += rise * smooth(p.fl.z / 20); p.fr.z += rise * smooth(p.fr.z / 20)
+        } else if limbs.length != 1 && animal.bodyPlan == .quadruped {
             let amount = (limbs.length - 1) * clamp01(p.legExtension) * (1 - clamp01(p.tuck))
             let rise = amount * clamp(p.chest.z - 6, 0, 29)
             p.hip.z += amount * clamp(p.hip.z - 6, 0, 28)
@@ -103,7 +118,7 @@ final class Rig {
         }
         pose = p
         tailMotion = tail
-        projection = Projection(p, heading)
+        projection = Projection(p, heading, upright: animal == .eous)
         out.prims.reserveCapacity(80)
         out.bones.reserveCapacity(8)
     }
@@ -116,9 +131,13 @@ final class Rig {
     struct Projection {
         private let pivot: Float = 23
         private let ch, sh, cx, sx, cy, sy, scale, stretch, lift: Float
+        let sine, cosine: Float
         let rolling: Bool
 
-        init(_ p: Pose, _ heading: Float) {
+        init(_ p: Pose, _ heading: Float, upright: Bool = false) {
+            // A lower camera keeps the short legs and the visor above the scarf visible.
+            sine = upright ? EousRig.cameraSine : camS
+            cosine = upright ? sqrt(1 - sine * sine) : camC
             ch = cos(heading); sh = sin(heading)
             cx = cos(p.rollX); sx = sin(p.rollX); cy = cos(p.rollY); sy = sin(p.rollY)
             rolling = abs(p.rollX) > 0.01 || abs(p.rollY) > 0.01
@@ -139,15 +158,15 @@ final class Rig {
 
         func viewDir(_ d: V3) -> V3 {
             let q = rot(d), w = V3(q.x * ch - q.y * sh, q.x * sh + q.y * ch, q.z)
-            return V3(w.x, w.y * camS + w.z * camC, -w.y * camC + w.z * camS)
+            return V3(w.x, w.y * sine + w.z * cosine, -w.y * cosine + w.z * sine)
         }
 
         /// Move a point in the camera plane without changing its depth.
         func pin(_ point: V3, _ x: Float, _ y: Float) -> V3 {
             let w = world(point)
-            let dx = x - w.x, dy = (y - w.y * camS - w.z * camC) / (camS * camS + camC * camC)
-            let v = V3((dx * ch + dy * camS * sh) / scale,
-                       (-dx * sh + dy * camS * ch) / scale, dy * camC / stretch)
+            let dx = x - w.x, dy = (y - w.y * sine - w.z * cosine) / (sine * sine + cosine * cosine)
+            let v = V3((dx * ch + dy * sine * sh) / scale,
+                       (-dx * sh + dy * sine * ch) / scale, dy * cosine / stretch)
             guard rolling else { return point + v }
             let a = V3(v.x, v.y * cx + v.z * sx, -v.y * sx + v.z * cx)
             return point + V3(a.x * cy - a.z * sy, a.y, a.x * sy + a.z * cy)
@@ -155,7 +174,8 @@ final class Rig {
     }
 
     private func proj(_ w: V3) -> V3 {
-        V3(w.x + originU.x, w.y * camS + w.z * camC + originU.y, -w.y * camC + w.z * camS)
+        V3(w.x + originU.x, w.y * projection.sine + w.z * projection.cosine + originU.y,
+           -w.y * projection.cosine + w.z * projection.sine)
     }
     private func ground(_ w: V3) -> V2 {
         V2(w.x + w.z * 0.24 + originU.x, (w.y - w.z * 0.02) * camS + originU.y - 1)
@@ -271,7 +291,7 @@ final class Rig {
     }
 
     /// Use the projected ear segments for both speech clearance and guides.
-    private func earGuide(_ range: Range<Int>) {
+    private func earGuide(_ range: Range<Int>) -> V2 {
         let root = out.prims[range.lowerBound].a
         var points = [flat(pose.head), V2(root.x, root.y)]
         out.earTop.y = max(out.earTop.y, root.y + root.w)
@@ -281,6 +301,7 @@ final class Rig {
             out.earTop.y = max(out.earTop.y, joint.y + joint.w)
         }
         guide(points)
+        return points.last!
     }
 
     func shortTail(_ s: Style, _ height: Float, _ offset: V3, _ part: Part) -> [V2] {
@@ -316,13 +337,8 @@ final class Rig {
         return points
     }
 
-    fileprivate func run(_ strategy: AnimalRig, _ s: Style, _ eyes: EyeMode, _ spinner: Float,
+    fileprivate func run(_ strategy: any CharacterRig, _ s: Style, _ eyes: EyeMode, _ spinner: Float,
                          _ time: Float, _ shadow: Float, _ wind: Float, _ capeMotion: CapeMotion) -> RigFrame {
-        let axis = simd_normalize(pose.chest - pose.hip)
-        let dorsal = simd_normalize(V3(-axis.z, 0, axis.x) + V3(0, 0, 0.001))
-        let hr = pose.hipR * s.chub, cr = pose.chestR * s.chub
-        let waist = strategy.torso(self, hr, cr, dorsal)
-
         let cyaw = cos(pose.headYaw), syaw = sin(pose.headYaw)
         let cp = cos(pose.headPitch), sp = sin(pose.headPitch)
         let cr2 = cos(pose.headRoll), sr = sin(pose.headRoll)
@@ -330,8 +346,40 @@ final class Rig {
         let l0 = V3(-syaw, cyaw, 0), u0 = simd_cross(forward, l0)
         left = l0 * cr2 + u0 * sr
         up = u0 * cr2 - l0 * sr
-        headScale = s.head * 1.1
-        let neckEnd = mix(pose.chest, pose.head, 0.6), radius = 19 * headScale
+        let biped = s.animal.bodyPlan == .biped
+        headScale = s.head * (biped ? 1 : 1.1)
+        let radius = 19 * headScale
+        let hc = proj(projection.world(headPoint(biped ? 0 : 1.2, 0, 0)))
+        out.chest = flat(pose.chest); out.hip = flat(pose.hip)
+        out.head = V2(hc.x, hc.y)
+        out.earTop = V2(hc.x, hc.y + radius)
+        let planted = projection.world(pose.hl.z <= pose.hr.z ? pose.hl : pose.hr)
+        out.footing = originU + V2(planted.x, planted.y * projection.sine)
+        strategy.assemble(self, s, time, wind, capeMotion)
+
+        // All body plans share the camera, colour palette and expression state.
+        let furC = NSColorCache.rgba(s.fur), lum = simd_dot(V3(furC.x, furC.y, furC.z), V3(0.3, 0.59, 0.11))
+        out.u.headC = SIMD4(hc, radius)
+        out.u.headF = SIMD4(projection.viewDir(forward), 0); out.u.headL = SIMD4(projection.viewDir(left), 0); out.u.headU = SIMD4(projection.viewDir(up), 0)
+        out.u.fur = furC; out.u.fur2 = NSColorCache.rgba(s.fur2); out.u.eye = NSColorCache.rgba(s.eye); out.u.pupil = NSColorCache.rgba(s.pupil)
+        out.u.outline = NSColorCache.rgba(s.outline); out.u.inner = NSColorCache.rgba(s.inner); out.u.acc = NSColorCache.rgba(s.accessoryColor)
+        let l3 = V3(furC.x, furC.y, furC.z)
+        out.u.line = SIMD4(lum < 0.25 ? l3 + (V3(repeating: 1) - l3) * 0.26 : l3 * 0.72, 1)
+        if material == .eous { out.u.line = NSColorCache.rgba(s.accent) }
+        out.u.p1 = SIMD4(Float(s.pattern.rawValue), 3.4 * s.outlineWidth, eyes.rawValue, pose.eyeOpen)
+        out.u.p2 = SIMD4(pose.mouth, spinner, s.nose ? 1 : 0, s.eyeSize)
+        out.u.p3 = SIMD4(0.17 * shadow * strategy.shadowScale(pose), s.pupilSize, Float(Animal.allCases.firstIndex(of: s.animal)!), material.rawValue)
+        out.u.view.z = Float(out.prims.count); out.u.view.w = time
+        return out
+    }
+
+    func quadruped(_ strategy: AnimalRig, _ s: Style, _ time: Float, _ wind: Float, _ capeMotion: CapeMotion) {
+        let axis = simd_normalize(pose.chest - pose.hip)
+        let dorsal = simd_normalize(V3(-axis.z, 0, axis.x) + V3(0, 0, 0.001))
+        let hr = pose.hipR * s.chub, cr = pose.chestR * s.chub
+        let waist = strategy.torso(self, hr, cr, dorsal)
+
+        let neckEnd = mix(pose.chest, pose.head, 0.6)
         add(pose.chest, cr * 0.92, neckEnd, 13 * headScale, .neck, 9, dorsal)
         add(headPoint(-1.5, 0, 2), 18 * headScale, headPoint(3, 0, -3), 16 * headScale, .head, 8, up)
         out.mouth = flat(headPoint(17, 0, -8))
@@ -343,8 +391,6 @@ final class Rig {
         strategy.ear(self, -1, s.ears, time)
         let afterEars = out.prims.count
         strategy.legs(self)
-        let planted = projection.world(pose.hl.z <= pose.hr.z ? pose.hl : pose.hr)
-        out.footing = originU + projectGround(planted.x, planted.y)
         capeWind = s.accessory == .cape ? wind : 0
         let tail = strategy.tail(self, s, time)
 
@@ -384,26 +430,11 @@ final class Rig {
             add(headPoint(-13, 18 + tilt, 30), 4.8, headPoint(-13, 18 + tilt, 30.1), 4.8, .white, 0)
         }
 
-        // Face frame, colours and switches for the shader
-        let hc = proj(projection.world(headPoint(1.2, 0, 0)))
-        let furC = NSColorCache.rgba(s.fur), lum = simd_dot(V3(furC.x, furC.y, furC.z), V3(0.3, 0.59, 0.11))
-        out.u.headC = SIMD4(hc, radius)
-        out.u.headF = SIMD4(projection.viewDir(forward), 0); out.u.headL = SIMD4(projection.viewDir(left), 0); out.u.headU = SIMD4(projection.viewDir(up), 0)
-        out.u.fur = furC; out.u.fur2 = NSColorCache.rgba(s.fur2); out.u.eye = NSColorCache.rgba(s.eye); out.u.pupil = NSColorCache.rgba(s.pupil)
-        out.u.outline = NSColorCache.rgba(s.outline); out.u.inner = NSColorCache.rgba(s.inner); out.u.acc = NSColorCache.rgba(s.accessoryColor)
-        let l3 = V3(furC.x, furC.y, furC.z)
-        out.u.line = SIMD4(lum < 0.25 ? l3 + (V3(repeating: 1) - l3) * 0.26 : l3 * 0.72, 1)
-        out.u.p1 = SIMD4(Float(s.pattern.rawValue), 3.4 * s.outlineWidth, eyes.rawValue, pose.eyeOpen)
-        out.u.p2 = SIMD4(pose.mouth, spinner, s.nose ? 1 : 0, s.eyeSize)
-        out.u.p3 = SIMD4(0.17 * shadow * strategy.shadowScale(pose), s.pupilSize, Float(Animal.allCases.firstIndex(of: s.animal)!), 0)
-        out.u.view.z = Float(out.prims.count); out.u.view.w = time
-        out.head = V2(hc.x, hc.y)
-        out.earTop = V2(hc.x, hc.y + radius)
+        out.tailEnd = tail.last
         guide(tail)
         guide([flat(pose.hip), flat(waist), flat(pose.chest), flat(neckEnd), flat(pose.head)])
-        earGuide(firstEar..<secondEar)
-        earGuide(secondEar..<afterEars)
-        return out
+        out.leftEar = earGuide(firstEar..<secondEar)
+        out.rightEar = earGuide(secondEar..<afterEars)
     }
 }
 

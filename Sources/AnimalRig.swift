@@ -1,11 +1,38 @@
 import Foundation
 
+/// Physics and rendering share one strategy. Rigs opt into window contact
+/// and secondary motion only when they have the corresponding body parts.
+protocol CharacterRig: AnyObject {
+    var cadenceScale: Float { get }
+    var movementRate: Float { get }
+    var window: WindowProfile? { get }
+    func pointerOffset(_ heading: Float) -> V2
+    func createTailMotion() -> TailMotion?
+    func shouldResetPhase(_ previous: Act, _ next: Act, _ restart: Bool) -> Bool
+    func target(_ animator: Animator) -> Pose
+    func shadowScale(_ pose: Pose) -> Float
+    func plant(_ p: inout Pose, _ velocity: inout Pose, _ goal: Pose, _ heading: Float, _ contact: WindowPose)
+    func assemble(_ rig: Rig, _ s: Style, _ time: Float, _ wind: Float, _ capeMotion: CapeMotion)
+}
+
+extension CharacterRig {
+    var cadenceScale: Float { 1 }
+    var movementRate: Float { 34 }
+    var window: WindowProfile? { nil }
+    func pointerOffset(_ heading: Float) -> V2 { projectGround(33 * cos(heading), 33 * sin(heading)) }
+    var canBrace: Bool { window != nil }
+    func shadowScale(_ pose: Pose) -> Float { 1 }
+    func createTailMotion() -> TailMotion? { nil }
+    func shouldResetPhase(_ previous: Act, _ next: Act, _ restart: Bool) -> Bool { false }
+    func plant(_ p: inout Pose, _ velocity: inout Pose, _ goal: Pose, _ heading: Float, _ contact: WindowPose) {}
+}
+
 /// One immutable strategy per species, shared by the desktop, Studio and exports.
 enum RigRegistry {
     private static let cat = CatRig(), fox = FoxRig(), rabbit = RabbitRig()
-    private static let bear = BearRig(), dog = DogRig(), picture = AnimalRig()
+    private static let bear = BearRig(), dog = DogRig(), picture = AnimalRig(), pip = BipedRig(), eous = EousRig()
 
-    static func forSpecies(_ species: Animal) -> AnimalRig {
+    static func forSpecies(_ species: Animal) -> any CharacterRig {
         switch species {
         case .cat: return cat
         case .fox: return fox
@@ -13,6 +40,8 @@ enum RigRegistry {
         case .bear: return bear
         case .dog: return dog
         case .picture: return picture
+        case .pip: return pip
+        case .eous: return eous
         }
     }
 }
@@ -42,7 +71,12 @@ struct PawShape {
 }
 
 /// Shared quadruped poses. The sticker uses the default poses and anchors.
-class AnimalRig {
+class AnimalRig: CharacterRig {
+    func target(_ animator: Animator) -> Pose { animator.quadrupedTarget(self) }
+    func assemble(_ rig: Rig, _ s: Style, _ time: Float, _ wind: Float, _ capeMotion: CapeMotion) {
+        rig.quadruped(self, s, time, wind, capeMotion)
+    }
+
     var cadenceScale: Float { 1 }
     var movementRate: Float { 34 }
     var earResponse: Float { 0.5 }
@@ -52,7 +86,6 @@ class AnimalRig {
     func rest(_ time: Float) -> Pose { Pose() }
     func finishPose(_ p: inout Pose, _ act: Act, _ time: Float) {}
     var window: WindowProfile? { nil }
-    var canBrace: Bool { window != nil }
     var forepaw: PawShape { PawShape(radius: 6, length: 3.2, shorten: 0) }
     func braceSide(_ p: inout Pose, _ phase: Float, _ contact: WindowPose, _ window: WindowProfile) {}
 

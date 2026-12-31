@@ -6,6 +6,8 @@ import simd
 
 /// Tests that use a scripted mouse, so the real pointer is never moved.
 enum SelfTest {
+    private static let bipeds = [Style.pip, Style.eous]
+
     /// Runs the follower without any window and checks each reaction.
     static func logic() -> Bool {
         var ok = true
@@ -24,6 +26,24 @@ enum SelfTest {
         for (n, x, y) in [("right", 900.0, 500.0), ("left", 100, 500), ("up", 500, 900), ("down", 500, 100)] {
             f = fresh(); let s = run(0.6, f) { _, _ in at(x, y) }
             check("runs \(n)", s.contains(.run)); check("catches up \(n)", hypot(f.pos.x - x, f.pos.y - y) < 45, "gap \(Int(f.gap))")
+        }
+        for style in bipeds {
+            f = fresh(); f.anim.species = style.animal
+            let chase = run(1, f) { _, _ in at(900, 500) }
+            check("\(style.name) follows the pointer and settles", chase.contains(.run) && f.anim.act == .idle && f.gap < 45)
+            let voice = "voice-\(style.animal.rawValue)"
+            check("\(style.name) chirps when greeted or petted", Sounds.name(.meow, style.animal) == voice &&
+                  Sounds.name(.purr, style.animal) == voice)
+            for act in [Act.leftPaw, .rightPaw, .bothPaws] {
+                var click = at(900, 500)
+                click.leftClicks = act == .leftPaw ? 1 : 0
+                click.rightClicks = act == .rightPaw ? 1 : 0
+                click.otherClicks = act == .bothPaws ? 1 : 0
+                f.step(1 / 60, click)
+                let triggered = f.anim.act == act && f.cue == act
+                _ = run(0.7, f) { _, _ in at(900, 500) }
+                check("\(style.name) responds to \(act) and returns to idle", triggered && f.anim.act == .idle)
+            }
         }
         for (n, a) in [("right", Float(0)), ("left", .pi), ("up", .pi / 2), ("down", -.pi / 2)] { for v in [60.0, 150, 400] {
             f = fresh(); _ = run(1, f) { t, _ in at(500 + CGFloat(cos(a)) * v * t, 500 + CGFloat(sin(a)) * v * t) }
@@ -92,6 +112,11 @@ enum SelfTest {
         }
         if !headless || MTLCreateSystemDefaultDevice() != nil {
             check("Metal clears pixels outside the pet and draws its body", renderTest())
+            check("Eous spine bends the rendered shell silhouette", spineRenderTest())
+            check("Eous sleeve crosses show in full from the side and in part from the front and back", sleeveRenderTest())
+            for style in bipeds {
+                check("\(style.name) displays five distinct expressions on the same pose", expressionTest(style))
+            }
         } else {
             print("SKIP live Metal rendering (no GPU on this runner)")
         }
@@ -127,6 +152,16 @@ enum SelfTest {
             b.edit { $0.proportions = LimbProportions() }
             check("limb reset preserves the coat", b.current.limbs == nil && b.current.fur == "3366FF")
             b.remove(b.current); check("delete falls back to Midnight", b.custom.isEmpty && b.current.id == "midnight")
+            for robot in bipeds {
+                b.selected = robot.id
+                b.edit { $0.eye = "33AAFF" }
+                b.save()
+                let restored = Model()
+                check("\(robot.name) preserves its customised display on restart", restored.current.animal == robot.animal &&
+                      restored.current.eye == "33AAFF" && restored.current.id != robot.id &&
+                      restored.custom == b.custom)
+            }
+            for copy in b.custom { b.remove(copy) }
         }
         if let en = Lang.english {     // only inside the finished app, where the language files are
             let ids = Lang.all.filter { $0.file == nil }.map(\.id); check("ships five languages", Set(ids).isSuperset(of: ["en", "zh-Hans", "fr", "ja", "es"]), "\(ids)")
@@ -189,6 +224,88 @@ enum SelfTest {
         return alpha(0, 0) == 0 && alpha(239, 219) == 0 && alpha(Int(f.head.x), 219 - Int(f.head.y)) > 240
     }
 
+    private static func spineRenderTest() -> Bool {
+        let a = Animator()
+        a.species = .eous
+        a.heading = 0
+        a.play(.bothPaws)
+        a.seek(0.16)
+        let bent = rigFrame(a, .eous)
+        guard bent.spine.count == 9 else { return false }
+        // Straighten only the centerline. Keep the body transform, section
+        // widths, twist, limb positions and camera identical in both renders.
+        var straight = bent
+        for i in straight.spine.indices {
+            straight.spine[i].x = 0
+            straight.spine[i].y = 0
+        }
+        let crop = CGRect(x: CGFloat(bent.chest.x) - 40, y: CGFloat(bent.chest.y) - 36, width: 80, height: 72)
+        func pixels(_ frame: RigFrame) -> Data? {
+            guard let image = Renderer.shared.image(frame, crop: crop, scale: 1),
+                  let data = image.dataProvider?.data else { return nil }
+            return data as Data
+        }
+        guard let p = pixels(bent), let q = pixels(straight), p.count == q.count else { return false }
+        // Compare alpha so a shifted texture on a rigid body cannot pass.
+        return stride(from: 3, to: p.count, by: 4).filter { abs(Int(p[$0]) - Int(q[$0])) > 64 }.count >= 24
+    }
+
+    private static func sleeveRenderTest() -> Bool {
+        let a = Animator()
+        a.species = .eous
+        a.heading = -.pi / 2
+        a.seek(0)
+        // Rotate the same pose, isolating one arm and tinting just its stitching.
+        func visible(_ side: Float, _ heading: Float) -> Int {
+            a.heading = heading
+            var f = rigFrame(a, .eous)
+            f.prims = f.prims.filter { p in
+                p.info.w == side && (p.info.x == Part.foreleg.rawValue || p.info.x == Part.forelow.rawValue)
+            }
+            f.u.fur = SIMD4(1, 0, 1, 1)
+            let crop = CGRect(x: 76, y: 62, width: 88, height: 52)
+            guard let image = Renderer.shared.image(f, crop: crop, scale: 4),
+                  let data = image.dataProvider?.data, let p = CFDataGetBytePtr(data) else { return 0 }
+            return stride(from: 0, to: CFDataGetLength(data), by: 4).filter {
+                p[$0] > 150 && p[$0+1] < 100 && p[$0+2] > 150
+            }.count
+        }
+        return [Float(1), -1].allSatisfy { side in
+            let full = visible(side, side > 0 ? -.pi : 0)
+            let front = visible(side, -.pi / 2), back = visible(side, .pi / 2)
+            return full > 100 && min(front, back) > 5 && max(front, back) * 2 < full
+        }
+    }
+
+    private static func expressionTest(_ style: Style) -> Bool {
+        let a = Animator()
+        a.species = style.animal
+        a.heading = -.pi / 2
+        let pose = a.pose, head = rigFrame(a, style).head
+        let crop = CGRect(x: CGFloat(head.x) - 24, y: CGFloat(head.y) - 20, width: 48, height: 40)
+        var faces: [Data] = []
+        let modes: [(Act, EyeMode)] = [(.idle, .open), (.sleep, .closed), (.purr, .happy),
+                                       (.fall, .dizzy), (.loading, .open)]
+        for (act, eyes) in modes {
+            a.play(act)
+            a.seek(1)
+            let state = rigFrame(a, style).u
+            guard state.p1.z == eyes.rawValue, (state.p2.y >= 0) == (act == .loading) else { return false }
+            // Freeze the pose so body motion cannot masquerade as an expression change.
+            let f = buildRig(pose, style: style, heading: a.heading, eyes: eyes, spinner: state.p2.y, time: 0)
+            guard let image = Renderer.shared.image(f, crop: crop, scale: 1),
+                  let pixels = image.dataProvider?.data else { return false }
+            // Reject tiny differences in shading that don't change a visible expression.
+            let face = pixels as Data
+            for other in faces {
+                let changed = zip(face, other).filter { abs(Int($0) - Int($1)) > 32 }
+                if changed.count < 12 { return false }
+            }
+            faces.append(face)
+        }
+        return faces.count == modes.count
+    }
+
     private static func profileTest() -> Bool {
         let files = FileManager.default
         let root = Store.folder.appendingPathComponent(UUID().uuidString)
@@ -212,6 +329,20 @@ enum SelfTest {
 
     private static func studioTests(_ check: (Bool, String) -> Void) {
         let stage = Stage(), style = Style.builtins[0]
+        for robot in bipeds {
+            guard var hero = Style.builtins.first(where: { $0.power != .none }) else { continue }
+            hero.switchCharacter(robot.animal)
+            check(hero.animal == robot.animal && hero.power == .none && hero.accessory == .none &&
+                  hero.fur == robot.fur && hero.word == robot.word,
+                  "switching a hero to \(robot.name) clears its cape and powers")
+        }
+        var robot = Style.pip
+        robot.switchCharacter(.eous)
+        check(robot.word == "EN-NA!" && robot.eye == Style.eous.eye && robot.fur == Style.eous.fur,
+              "switching from Pip to Eous applies its voice and display palette")
+        robot.switchCharacter(.pip)
+        check(robot.word == Style.pip.word && robot.eye == Style.pip.eye && robot.fur == Style.pip.fur,
+              "switching back to Pip restores its voice and display palette")
         stage.play(.bothPaws)
         var count = 0
         for _ in 0..<120 { if stage.step(1 / 60, style: style) == .bothPaws { count += 1 } }
@@ -221,6 +352,14 @@ enum SelfTest {
         check(stage.demo?.edge == .top && stage.demo?.pet.anim.species == .fox, "changing animal keeps the preview edge")
         stage.sync(style, mode: .pointer)
         check(stage.demo == nil, "pointer mode stops the window preview")
+        for robot in bipeds {
+            stage.preview(.left, style: style)
+            stage.sync(robot, mode: .autonomous)
+            check(stage.demo == nil && stage.anim.species == robot.animal, "choosing \(robot.name) exits a running window preview")
+            stage.preview(.bottom, style: robot)
+            check(stage.demo == nil, "\(robot.name) cannot enter a window preview")
+            stage.sync(style, mode: .autonomous)
+        }
         stage.preview(.bottom, style: style)
         stage.play(.run)
         check(stage.demo == nil && stage.anim.act == .run, "an action exits window preview")

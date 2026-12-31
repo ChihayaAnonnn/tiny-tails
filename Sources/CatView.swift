@@ -57,7 +57,8 @@ final class CatView: NSView {
         }
         if want { fx.paint = { Effects.draw($0, a, f, s, bones: bones && !pic) }; fx.setNeedsDisplay(); fx.displayIfNeeded() }
         else if fxShown { fx.paint = nil; fx.setNeedsDisplay(); fx.displayIfNeeded() }
-        fx.zPosition = a.act == .play && sin(a.heading) > 0.1 ? -1 : 1      // a toy on the far side goes behind the cat
+        let behind = a.act == .play && sin(a.heading) > 0.1
+        fx.zPosition = behind && !(bones && s.animal == .eous) ? -1 : 1
         fxShown = want
         return true
     }

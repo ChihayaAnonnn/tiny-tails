@@ -65,8 +65,6 @@ final class Follower: PetController {
         }
 
         // Where to look and stand: paws just behind the pointer.
-        let reach: Float = 33
-        func paw(_ h: Float) -> CGPoint { let g = projectGround(cos(h) * reach, sin(h) * reach); return CGPoint(x: CGFloat(g.x) * k, y: CGFloat(g.y) * k - 1) }
         let to = CGPoint(x: m.p.x - pos.x, y: m.p.y - pos.y), dist = hypot(to.x, to.y)
         let tail = trail ?? m.p, pull = CGPoint(x: m.p.x - tail.x, y: m.p.y - tail.y), leash = hypot(pull.x, pull.y), reachLeash = 12 * k
         trail = tail
@@ -87,7 +85,8 @@ final class Follower: PetController {
             anim.heading = wrapAngle(anim.heading + now)
             anim.turnRate += (now / Float(dt) - anim.turnRate) * Float(1 - exp(-20 * dt))
         } else { anim.turnRate = 0 }
-        let q = paw(anim.heading), goal = CGPoint(x: m.p.x - q.x, y: m.p.y - q.y)
+        let q = anim.strategy.pointerOffset(anim.heading)
+        let goal = CGPoint(x: m.p.x - CGFloat(q.x) * k, y: m.p.y - CGFloat(q.y) * k + 1)
         let ex = goal.x - pos.x, ey = goal.y - pos.y, err = hypot(ex, ey)
         gap = dist
         var speed: CGFloat = 0

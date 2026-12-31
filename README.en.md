@@ -17,7 +17,7 @@ Switch modes in Studio, the Windows system tray or the Mac menu bar. TinyTails r
 
 Cats, foxes, dogs, rabbits and bears each have their own gait. All six superheroes can lend a paw too. Picture stickers only roam.
 
-To see the moves from different angles, switch to Autonomous mode, open **Settings → Preview window push and pull** and choose **Side**, **Above** or **Below**.
+To see the moves from different angles, select an animal or a superhero, switch to Autonomous mode, open **Settings → Preview window push and pull** and choose **Side**, **Above** or **Below**.
 
 In **Settings**, you can set separate frame rate limits for the desktop pet and the Studio preview. The Windows renderer now uses less GPU time at the same frame rate.
 
@@ -33,9 +33,21 @@ Turn on sound in **Settings** to hear soft clicks, purrs and each animal’s own
 
 Your pet may start playing when you leave the pointer still or after a walk. Pick a toy in **Settings**, or choose **Surprise me** or **Nothing**.
 
-## 12 characters
+## Eous the Bangboo (macOS only)
 
-![The 12 built-in characters](docs/characters.png)
+At the bottom of the **Styles** list on the left of Studio, choose **Eous**, the Bangboo from *Zenless Zone Zero*, or **Pip**, a little delivery robot. Both follow your pointer and reach out when you click or drag. In Autonomous mode they walk, play and nap. Window pushing and pulling are currently limited to animals and superheroes.
+
+![Eous turns to show the white crosses on the arms, walks with swinging arms, then jumps, taps and stretches alongside a view of the moving bones.](docs/eous.webp)
+
+With Eous selected, drag the preview to rotate the character. The arms hang down and curve out at the tips. Turn to either side to see the full white cross.
+
+- Turn on **Show bones**, then select **Talk** or **Both hands** to watch the spine, ears, arms and scarf bend and spring back. With sound enabled, you'll hear two electronic chirps as Eous jumps up to say “EN-NA!”
+- Open **Screen → Preview expressions** to try Rings, Squint, Smile, Closed and Loading.
+- Use **Shell** to recolour the jacket and scarf, and **Shape** to adjust body and head size, ear length, leg length and leg thickness.
+
+## 12 classic characters
+
+![The 12 classic characters available on Windows and macOS](docs/characters.png)
 
 ## 6 superheroes
 
@@ -123,7 +135,10 @@ Closing Studio leaves your pet running. Click the pet icon in the Mac menu bar t
 | File | What's in it |
 |---|---|
 | `Pose.swift` | The moves |
-| `Rig.swift` | The bones |
+| `AnimalRig.swift`, `Rig.swift` | Character registration, rig assembly and projection |
+| `Eous.swift`, `EousMotion.swift`, `EousLimbs.swift` | Eous’s skeleton, gait, arm swing and pointer contact |
+| `EousFlex.swift`, `EousSpine.swift`, `EousShader.swift` | Joint springs, spine deformation and Metal rendering |
+| `Biped.swift`, `Pip.swift`, `PipShader.swift` | Pip’s motion, rig and rendering |
 | `Renderer.swift` | The GPU drawing |
 | `Follower.swift` | Reactions to the mouse |
 | `AutonomousController.swift` | Walking, playing and resting in Autonomous mode |

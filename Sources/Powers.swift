@@ -38,7 +38,7 @@ final class Powers {
     @discardableResult
     func step(_ dt: Double, style s: Style, feet: CGPoint, k: CGFloat, anim: Animator, cue: Act?,
               drift: CGVector = .zero, quiet: Bool = false, frame: RigFrame? = nil) -> RigFrame? {
-        let power = s.animal == .picture ? Power.none : s.power
+        let power = s.animal.bodyPlan == .quadruped ? s.power : Power.none
         if power != kind || species != s.animal { clear(); kind = power; species = s.animal }
         guard power != .none, k > 0 else { return frame }
         clock += dt

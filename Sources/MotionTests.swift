@@ -28,7 +28,7 @@ func motionTests(_ check: (Bool, String) -> Void) {
           WindowAnchor.choose(wide, area, CGPoint(x: 450, y: 292), 1, cat)?.edge == .bottom,
           "short windows still have accessible top and bottom edges")
 
-    for animal in Animal.allCases where animal != .picture {
+    for animal in Animal.allCases where animal.bodyPlan == .quadruped {
         for hz in [30, 60, 180] {
             guard var style = Style.builtins.first(where: { $0.animal == animal && ($0.power != .none) == (hz == 60) }) else {
                 check(false, "missing test style for \(animal)")
@@ -66,6 +66,24 @@ func motionTests(_ check: (Bool, String) -> Void) {
         check(reset && pet.anim.brace?.grip == 1 && frame.cape != nil && frame.prims.count <= 100,
               "switches to \(style.id) and regrips with the new rig")
     }
+    // Change body type while the cat is still gripping. A window crossing the
+    // robot must neither pull it out of idle nor stop its next autonomous walk.
+    for style in [Style.pip, .eous] {
+        let robot = AutonomousController(start: CGPoint(x: 378, y: 220))
+        for _ in 0..<60 { robot.step(1 / 60, still, area) }
+        let releasedAt = robot.pos, wasHolding = robot.anim.brace?.grip == 1
+        robot.anim.species = style.animal
+        var free = wasHolding && !robot.anim.strategy.canBrace && robot.anim.brace == nil
+        var travelled = false
+        for i in 0..<360 {
+            let window = WindowSample(id: still.id, frame: still.frame.offsetBy(dx: CGFloat(-i), dy: 0))
+            robot.step(1 / 60, window, area)
+            if robot.anim.brace != nil || !area.contains(robot.pos) || (i < 120 && robot.pos != releasedAt) { free = false }
+            if robot.anim.act == .walk && hypot(robot.pos.x - releasedAt.x, robot.pos.y - releasedAt.y) > 30 { travelled = true }
+        }
+        check(free && travelled, "\(style.name) releases a held window immediately and roams past moving windows")
+    }
+
     pet.anim.species = .picture
     var walked = false
     for _ in 0..<360 {

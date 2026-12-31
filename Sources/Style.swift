@@ -1,8 +1,18 @@
 import AppKit
 import simd
 
+enum BodyPlan { case quadruped, biped, sticker }
+
+// Keep the on-disk "animal" key and the original species identifiers stable.
 enum Animal: String, Codable, CaseIterable, Identifiable {
-    case cat, fox, bunny, bear, dog, picture
+    case cat, fox, bunny, bear, dog, picture, pip, eous
+    var bodyPlan: BodyPlan {
+        switch self {
+        case .cat, .fox, .bunny, .bear, .dog: return .quadruped
+        case .picture: return .sticker
+        case .pip, .eous: return .biped
+        }
+    }
     var id: String { rawValue }
     var label: String { L("animal.\(rawValue)") }
     var word: String {
@@ -13,6 +23,8 @@ enum Animal: String, Codable, CaseIterable, Identifiable {
         case .bear: return "ROAR!"
         case .dog: return "WOOF!"
         case .picture: return "HEY!"
+        case .pip: return "BEEP!"
+        case .eous: return "EN-NA!"
         }
     }
 }
@@ -79,6 +91,30 @@ struct Style: Codable, Identifiable, Equatable {
         set { limbs = newValue == LimbProportions() ? nil : newValue.bounded }
     }
 
+    /// Use the same style conversion for the tile preview and for selection.
+    mutating func switchCharacter(_ character: Animal) {
+        guard animal != character else { return }
+        if word == animal.word || (isBuiltin && character.bodyPlan == .biped) { word = character.word }
+        if character.bodyPlan == .biped {
+            let robot = character == .eous ? Style.eous : Style.pip
+            fur = robot.fur; fur2 = robot.fur2; pupil = robot.pupil; eye = robot.eye
+            inner = robot.inner; accent = robot.accent; accessoryColor = robot.accessoryColor
+            outline = robot.outline; outlineWidth = robot.outlineWidth
+            pattern = .solid; nose = false; accessory = .none; power = .none
+        }
+        if character == .fox { fluff = 2.4 } else if animal == .fox { fluff = 1 }
+        animal = character
+    }
+
+    static let pip = Style(id: "pip", name: "Pip", animal: .pip,
+                           fur: "1AB7AE", fur2: "FFF1CC", eye: "8AFFF1", pupil: "12273E",
+                           outline: "FFFAEE", accent: "FF6957", accessoryColor: "FF6750", word: "BEEP!")
+
+    static let eous = Style(id: "eous", name: "Eous", animal: .eous,
+                            fur: "F3F3ED", fur2: "383D47", eye: "DFFF27", pupil: "282B31",
+                            outline: "FFFCF2", outlineWidth: 0.59, inner: "E68746",
+                            accent: "AFF119", accessoryColor: "ED843F", word: "EN-NA!")
+
     static let builtins: [Style] = [
         Style(id: "midnight"),
         Style(id: "marmalade", name: "Marmalade", pattern: .tabby, fur: "F08C2E", fur2: "B9531A", eye: "FFFFFF", pupil: "1A1210", pupilSize: 0.84, inner: "F6B07A", nose: false),
@@ -99,11 +135,12 @@ struct Style: Codable, Identifiable, Equatable {
         Style(id: "bouldor", name: "Bouldor", animal: .bear, pattern: .suit, fur: "A8704A", fur2: "1F8A63", eye: "FFFFFF", pupil: "160C07", pupilSize: 0.75, eyeSize: 0.9, inner: "D9B48C", nose: true, accent: "E0A03A", accessory: .cape, accessoryColor: "E8702A", chub: 1.24, word: "BOOM!", hero: .quake),
         Style(id: "duskclaw", name: "Duskclaw", animal: .cat, pattern: .hood, fur: "8D8797", fur2: "1E1B2B", eye: "7CF0B4", pupil: "10131A", pupilSize: 0.5, inner: "4A3F6B", accent: "7A4FE0", accessory: .cape, accessoryColor: "5038B0", word: "POOF!", hero: .shadow),
         Style(id: "novahound", name: "Novahound", animal: .dog, pattern: .suit, fur: "FFF4E2", fur2: "0F8B8D", eye: "FFFFFF", pupil: "1B110B", pupilSize: 0.78, outline: "CDB79C", inner: "A86A3D", nose: true, accent: "FFC933", accessory: .cape, accessoryColor: "F0569A", word: "TA-DA!", hero: .stars),
+        pip, eous,
     ]
     /// What people read. A style is saved with its English words, and words somebody typed are never translated.
     var title: String { let b = Style.builtins.first { $0.id == id }; return b?.name == name ? L("style.\(id)") : name }
     var says: String { Style.words[word].map { L("word.\($0)") } ?? word }
-    private static let words = ["MEOW!": "meow", "YIP!": "yip", "SQUEAK!": "squeak", "ROAR!": "roar", "WOOF!": "woof", "HEY!": "hey", "RIBBIT!": "ribbit", "ZAP!": "zap", "FWOOSH!": "fwoosh", "BRRR!": "brrr", "BOOM!": "boom", "POOF!": "poof", "TA-DA!": "tada"]
+    private static let words = ["MEOW!": "meow", "YIP!": "yip", "SQUEAK!": "squeak", "ROAR!": "roar", "WOOF!": "woof", "HEY!": "hey", "RIBBIT!": "ribbit", "ZAP!": "zap", "FWOOSH!": "fwoosh", "BRRR!": "brrr", "BOOM!": "boom", "POOF!": "poof", "TA-DA!": "tada", "BEEP!": "beep", "EN-NA!": "enna"]
     var isBuiltin: Bool { Style.builtins.contains { $0.id == id } }
 
     static func random() -> Style {
