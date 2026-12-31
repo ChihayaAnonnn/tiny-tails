@@ -6,7 +6,7 @@
 
 ![Studio 推拉窗口演示，橘猫在侧面推拉，兔子趴在上沿，狐狸用前爪挂在下沿](docs/window-help.gif)
 
-**新版预览** · [获取演示版源码](https://github.com/ChihayaAnonnn/tiny-tails/tree/f55a5e8056296c048b4190cd8ef216f7b2288825) · [在 Windows 上运行](#在-windows-上构建) · [在 Mac 上运行](#在-mac-上构建) · [更多角色动图](docs/demo.gif)
+[下载源码 ZIP](https://github.com/ChihayaAnonnn/tiny-tails/archive/refs/heads/main.zip) · [在 Windows 上运行](#在-windows-上构建) · [在 Mac 上运行](#在-mac-上构建) · [更多角色动图](docs/demo.gif)
 
 ## 两种模式
 
@@ -68,7 +68,7 @@
 
 ## 自行构建
 
-要体验动图中的自主模式和窗口互动，请先[下载预览版源码](https://github.com/ChihayaAnonnn/tiny-tails/archive/f55a5e8056296c048b4190cd8ef216f7b2288825.zip)并解压，或用 `git switch feature/macos-windows-parity` 切换到开发分支。在源码根目录运行对应平台的命令。
+自主模式和窗口互动已包含在 `main` 分支中。解压[源码压缩包](https://github.com/ChihayaAnonnn/tiny-tails/archive/refs/heads/main.zip)，或用 Git 克隆仓库，然后在项目根目录运行对应平台的命令。
 
 首次启动时，TinyTails 会导入已有的 Cat Cursor 设置、自定义样式、图片和语言，保留原文件。
 
@@ -92,7 +92,7 @@ dotnet publish windows -c Release -r win-x64 --self-contained false -p:PublishSi
 
 `windows/out/TinyTails.exe` 需要 [Windows x64 版 .NET 10 桌面运行时](https://dotnet.microsoft.com/download/dotnet/10.0)。要一起打包运行时，可将 `--self-contained false` 替换为 `--self-contained true -p:IncludeNativeLibrariesForSelfExtract=true`。
 
-用户设置保存在 `%APPDATA%\TinyTails`。双模式、窗口交互、骨骼动画和渲染的实现见 [Windows 架构说明](https://github.com/ChihayaAnonnn/tiny-tails/blob/f55a5e8056296c048b4190cd8ef216f7b2288825/docs/windows-architecture.md)。
+用户设置保存在 `%APPDATA%\TinyTails`。双模式、窗口交互、骨骼动画和渲染的实现见 [Windows 架构说明](docs/windows-architecture.md)。
 
 </details>
 
@@ -107,6 +107,8 @@ open build/TinyTails.app
 
 构建会生成支持 Apple 芯片和 Intel 处理器的 `TinyTails.app` 和 `TinyTails.zip`。省略 `--no-install` 会安装到 `~/Applications`。
 
+关闭 Studio 窗口后，桌宠会继续运行。点击 Mac 菜单栏里的角色图标，可以重新打开 Studio、切换模式或退出 TinyTails。
+
 <details>
 <summary>Mac 版源码、测试与素材</summary>
 
@@ -116,6 +118,9 @@ open build/TinyTails.app
 | `Rig.swift` | 角色骨骼 |
 | `Renderer.swift` | GPU 渲染 |
 | `Follower.swift` | 角色对鼠标操作的反应 |
+| `AutonomousController.swift` | 自主模式下的散步、玩耍和休息 |
+| `WindowTracker.swift` | 跟踪拖动中的窗口位置 |
+| `Frames.swift` | 帧率控制 |
 | `Style.swift` | 内置角色 |
 | `Powers.swift` | 超级英雄的能力 |
 | `Toys.swift` | 玩具及其玩法 |
