@@ -116,9 +116,16 @@ enum SelfTest {
             check("imports old styles, pictures and languages only once", profileTest())
             let q = Model(), was = (q.sounds, q.soundVolume); q.sounds = false; q.soundVolume = 0.3
             check("sound settings are remembered", { let r = Model(); return !r.sounds && r.soundVolume == 0.3 }()); (q.sounds, q.soundVolume) = was
-            let a = Model(); a.selected = "marmalade"; a.edit { $0.fur = "3366FF" }; a.edit { $0.name = "Blue" }
+            let a = Model(); a.selected = "marmalade"
+            a.edit { $0.proportions.length = 0.8 }
+            a.edit { $0.proportions.thickness = 1.1 }
+            a.edit { $0.proportions.pawSize = 1.25 }
+            a.edit { $0.fur = "3366FF" }; a.edit { $0.name = "Blue" }
             check("editing a built-in makes one copy", a.custom.count == 1 && a.current.name == "Blue" && Style.builtins[1].fur == "F08C2E")
             a.save(); let b = Model(); check("custom style survives a restart", b.custom == a.custom && b.current == a.current)
+            check("independent limb settings survive a restart", b.current.proportions == LimbProportions(length: 0.8, thickness: 1.1, pawSize: 1.25))
+            b.edit { $0.proportions = LimbProportions() }
+            check("limb reset preserves the coat", b.current.limbs == nil && b.current.fur == "3366FF")
             b.remove(b.current); check("delete falls back to Midnight", b.custom.isEmpty && b.current.id == "midnight")
         }
         if let en = Lang.english {     // only inside the finished app, where the language files are
@@ -160,6 +167,7 @@ enum SelfTest {
         check("six heroes", Style.builtins.filter { $0.power != .none }.count == 6)
         let old = #"{"pattern":1,"name":"Old","accent":"E5B437","accessory":"collar","fluff":1,"outline":"FAFAF7","ears":1,"word":"MEOW!","head":1,"emoji":"🐸","pupil":"15181C","eye":"F2D24B","accessoryColor":"D8392F","animal":"cat","eyeSize":1,"outlineWidth":1,"fur2":"59626F","pupilSize":0.8,"inner":"C8A3A6","nose":true,"chub":1,"tail":1,"id":"OLD","fur":"8E97A3"}"#
         check("styles saved before heroes still open", (try? JSONDecoder().decode(Style.self, from: Data(old.utf8)))?.power == Power.none)
+        check("old styles use default limbs", (try? JSONDecoder().decode(Style.self, from: Data(old.utf8)))?.proportions == LimbProportions())
         for s in Style.builtins {
             let p = Powers(), hero = s.power != .none; f = fresh(); f.anim.species = s.animal; var most = 0, slow = 0.0
             func go(_ secs: Double, _ g: (Double, Int) -> MouseSample) { for i in 0..<Int(secs * 60) { f.step(1 / 60, g(Double(i) / 60, i)); let t = CACurrentMediaTime(); p.step(1 / 60, style: s, feet: f.pos, k: 0.72, anim: f.anim, cue: f.cue); most = max(most, p.sparks(s, k: 0.72).count); slow = max(slow, CACurrentMediaTime() - t) } }

@@ -188,15 +188,20 @@ final class RabbitRig: AnimalRig {
         for side in [Float(1), -1] {
             // A folded hind limb has a forward knee, a backward hock and a long foot.
             let hip = pose.hip + V3(0, side * 9, 1)
-            let paw = side > 0 ? pose.hl : pose.hr
+            var paw = side > 0 ? pose.hl : pose.hr
             let extensionFactor = clamp01((hip.x - paw.x + 3) / 22)
             let knee = mix(hip, paw, 0.38) + V3(10 - 6 * extensionFactor, side, -2)
-            let hock = paw + V3(-12 + 17 * extensionFactor, 0, 2 + 9 * extensionFactor)
-            let toes = paw + V3(6 - 12 * extensionFactor, 0, 0)
-            rig.add(hip, 12.8, knee, 10, .hindleg, 6, V3(0, 0, 1), 0, 0.5)
-            rig.add(knee, 8, hock, 5.6, .hindlow, 4, V3(0, 0, 1), 0.5)
-            rig.add(hock, 5.6, paw, 5.4, .paw, 3)
-            rig.add(paw, 5.4, toes, 5, .paw, 2)
+            var hock = paw + V3(-12 + 17 * extensionFactor, 0, 2 + 9 * extensionFactor)
+            var toes = paw + V3(6 - 12 * extensionFactor, 0, 0)
+            let extra = 5 * (rig.pawScale - 1)
+            let shift = rig.pawShift(paw, toes, false, 5.4, 5, extra)
+            paw += shift; toes += shift; hock += shift
+            let width = rig.limbs.thickness
+            let heel = 5.6 + extra, sole = 5.4 + extra
+            rig.add(hip, 12.8 * mix(1, width, 0.6), knee, 10 * width, .hindleg, 6, V3(0, 0, 1), 0, 0.5)
+            rig.add(knee, 8 * width, hock, heel, .hindlow, 5, V3(0, 0, 1), 0.5)
+            rig.add(hock, heel, paw, sole, .paw, 3)
+            rig.add(paw, sole, toes, 5 + extra, .paw, 2.6)
             rig.guide([rig.flat(hip), rig.flat(knee), rig.flat(hock), rig.flat(paw), rig.flat(toes)])
         }
     }

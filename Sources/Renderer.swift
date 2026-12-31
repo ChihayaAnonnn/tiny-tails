@@ -101,7 +101,10 @@ static float4 shade(float2 at, constant U &u, constant Prim *pr, bool center, th
             float wv = .04 * sin(dorsal * 5);
             if (part == 0 || part == 1) { float b = abs(fract((T + (part == 1 ? .1 : 0.0) + wv) * 3.4) - .5) * 2; m = smoothstep(0.0, .12, b - mix(1.02, .60, clamp(dorsal * .75 + .55, 0.0, 1.0))); }
             else if (part == 9) { float b = abs(fract(T * 5.5) - .5) * 2; m = smoothstep(.0, .15, b - .5); }
-            else if (part >= 3 && part <= 6) { float b = abs(fract(T * 4 + .2) - .5) * 2; m = smoothstep(.0, .15, b - .72) * step(.2, T); }
+            else if (part >= 3 && part <= 6) { // Leave a clear cuff above the rounded paw.
+                float b = abs(fract(T * 2 + .44) - .5) * 2;
+                m = smoothstep(.0, .15, b - .72) * step(.35, T);
+            }
             else if (part == 2 && hh > 0) {
                 float a = max(0.0, 1 - smoothstep(.35, .95, uu));
                 for (int k = -1; k <= 1; k++) { float len = k == 0 ? .30 : .42; m = max(m, (1 - smoothstep(.03, .065, abs(l - k * .2))) * smoothstep(len, len + .08, uu)); }

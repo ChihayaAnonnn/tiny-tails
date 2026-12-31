@@ -317,6 +317,25 @@ struct StyleEditor: View {
     private func slider(_ t: String, _ p: Bit, _ k: WritableKeyPath<Style, Float>, _ r: ClosedRange<Double>) -> some View {
         PlaySlider(label: t, part: p, look: model.look, style: model.current, range: r, value: Binding(get: { Double(model.current[keyPath: k]) }, set: { v in model.edit { $0[keyPath: k] = Float(v) } }))
     }
+    private var limbControls: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label(L("edit.limbs"), systemImage: "pawprint.fill")
+                    .font(.system(size: 13, weight: .bold)).foregroundStyle(model.look.soft)
+                Spacer()
+                Button {
+                    model.edit { $0.proportions = LimbProportions() }
+                } label: {
+                    Label(L("edit.resetLimbs"), systemImage: "arrow.counterclockwise")
+                }.buttonStyle(Pill(look: model.look))
+            }
+            Group {
+                slider(L("edit.legLength"), .legLength, \.proportions.length, LimbProportions.lengthRange)
+                slider(L("edit.legThickness"), .legThickness, \.proportions.thickness, LimbProportions.thicknessRange)
+                slider(L("edit.pawSize"), .pawSize, \.proportions.pawSize, LimbProportions.pawRange)
+            }.help(L("edit.resetSlider"))
+        }
+    }
     private func field(_ t: String, _ b: Binding<String>, _ hint: String) -> some View {
         VStack(alignment: .leading, spacing: 5) { Text(t).font(.system(size: 12.5, weight: .semibold)); TextField(hint, text: b).textFieldStyle(.plain).font(.system(size: 13)).padding(.horizontal, 10).frame(height: 32).background(RoundedRectangle(cornerRadius: 10).fill(.white)).overlay(RoundedRectangle(cornerRadius: 10).stroke(.black.opacity(0.16))).accessibilityLabel(t) }
     }
@@ -350,7 +369,13 @@ struct StyleEditor: View {
                 color(L("edit.eyes"), \.eye); color(L("edit.pupils"), \.pupil)
                 if s.animal == .cat || s.animal == .bunny || s.animal == .bear { Toggle(isOn: bind(\.nose)) { Text(L("edit.nose")).font(.system(size: 12.5, weight: .semibold)) }.toggleStyle(PlayToggle(look: model.look, style: s)) }
             case 2:
-                slider(L("edit.body"), .body, \.chub, 0.8...1.35); slider(L("edit.head"), .head, \.head, 0.8...1.25); slider(L("edit.ears"), .ears, \.ears, 0.5...1.5); slider(L("edit.tail"), .tail, \.tail, 0.4...1.3)
+                slider(L("edit.body"), .body, \.chub, 0.8...1.35)
+                slider(L("edit.head"), .head, \.head, 0.8...1.25)
+                slider(L("edit.ears"), .ears, \.ears, 0.5...1.5)
+                Divider()
+                limbControls
+                Divider()
+                slider(L("edit.tail"), .tail, \.tail, 0.4...1.3)
                 if s.animal != .bunny && s.animal != .bear { slider(L("edit.fluff"), .fluff, \.fluff, 0.8...3) }
             case 3:
                 tiles(L("edit.wearing"), Accessory.allCases, s.accessory, \.label, { $0.accessory = $1 }) { $0.accessory = $1 }

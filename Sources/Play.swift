@@ -21,6 +21,9 @@ extension Color { static func hex(_ h: String) -> Color { Color(nsColor: NSColor
 /// The small drawings: handles of the "cat parts" sliders, and the tabs. Drawn on a square of 52.
 enum Bit {
     case coat, eyeSize, pupilSize, body, head, ears, tail, fluff, extras, edge, size, opacity, volume
+    case legLength, legThickness, pawSize
+
+    var isLimb: Bool { self == .legLength || self == .legThickness || self == .pawSize }
 
     func draw(_ g: GraphicsContext, _ side: CGFloat, _ f: CGFloat, _ s: Style) {
         var c = g; c.scaleBy(x: side / 52, y: side / 52)
@@ -49,7 +52,14 @@ enum Bit {
             let p = curve(CGPoint(x: 13, y: 40), CGPoint(x: 32, y: 43), CGPoint(x: 39, y: 30), CGPoint(x: 32, y: 15))
             line(p, .black.opacity(0.2), 6.5 + 17 * f); line(p, fur, 5 + 17 * f); line(Path { $0.move(to: CGPoint(x: 33, y: 18)); $0.addLine(to: CGPoint(x: 32, y: 14)) }, two, 3 + 14 * f)
         case .edge: let r = 13 + 4 * f; line(oval(26, 26, r, r), .black.opacity(0.22), 2.5 + 8 * f); line(oval(26, 26, r, r), .hex(s.outline), 1 + 8 * f); c.fill(oval(26, 26, 12, 12), with: .color(fur))
-        case .size: paw(0.45 + 0.6 * f, fur)
+        case .legLength, .legThickness:
+            let width: CGFloat = self == .legThickness ? 9 + 12 * f : 15
+            let top: CGFloat = self == .legLength ? 22 - 16 * f : 10
+            let leg = Path(roundedRect: CGRect(x: 24 - width / 2, y: top, width: width, height: 44 - top), cornerRadius: width / 2)
+            c.fill(leg, with: .color(fur)); c.stroke(leg, with: rim, lineWidth: 1)
+            let foot = oval(28, 39, width / 2 + 4, 7)
+            c.fill(foot, with: .color(fur)); c.stroke(foot, with: rim, lineWidth: 1)
+        case .size, .pawSize: paw(0.45 + 0.6 * f, fur)
         case .opacity: c.opacity = 0.15 + 0.85 * f; paw(0.95, fur)
         case .volume:
             c.fill(oval(14, 26, 4 + 3 * f, 4 + 3 * f), with: .color(dark))
@@ -128,7 +138,19 @@ struct PlaySlider: View {
     @ViewState private var grab: CGFloat?
     @FocusState private var focused: Bool
     private var f: CGFloat { CGFloat(max(0, min(1, (value - range.lowerBound) / (range.upperBound - range.lowerBound)))) }
-    private func put(_ x: CGFloat) { value = range.lowerBound + Double(max(0, min(1, x))) * (range.upperBound - range.lowerBound) }
+    private func put(_ x: CGFloat) {
+        let raw = range.lowerBound + Double(max(0, min(1, x))) * (range.upperBound - range.lowerBound)
+        if part.isLimb {
+            value = abs(raw - 1) < 0.015 ? 1 : (raw * 100).rounded() / 100
+        } else { value = raw }
+    }
+    private func adjust(_ direction: CGFloat, step: CGFloat = 0.04) {
+        if part.isLimb {
+            let next = ((value * 100).rounded() + Double(direction)) / 100
+            value = min(range.upperBound, max(range.lowerBound, next))
+        } else { put(f + direction * step) }
+        done?()
+    }
     private var percentage: String {
         let percent = part == .size ? value : value * 100
         return "\(Int(percent.rounded()))%"
@@ -137,7 +159,7 @@ struct PlaySlider: View {
         VStack(alignment: .leading, spacing: 1) {
             HStack {
                 Text(label).font(.system(size: 12.5, weight: .semibold))
-                if part == .size || part == .volume || part == .opacity {
+                if part == .size || part == .volume || part == .opacity || part.isLimb {
                     Spacer()
                     Text(percentage).font(.system(size: 12).monospacedDigit()).foregroundStyle(look.soft)
                 }
@@ -155,12 +177,14 @@ struct PlaySlider: View {
                     if grab == nil { let off = d.startLocation.x - (R + f * run); grab = abs(off) <= R ? off : 0 }
                     put((d.location.x - (grab ?? 0) - R) / run)
                 }.onEnded { _ in grab = nil; done?() })
+                .simultaneousGesture(TapGesture(count: 2).onEnded { if part.isLimb { value = 1 } },
+                                     including: part.isLimb ? .all : .subviews)
             }.frame(height: 40)
             .overlay { if focused { RoundedRectangle(cornerRadius: 10).stroke(Color.accentColor, lineWidth: 2) } }
             .focusable(interactions: .edit).focused($focused).focusEffectDisabled()
-            .onMoveCommand { d in if d == .left || d == .right { put(f + (d == .right ? 0.04 : -0.04)); done?() } }
+            .onMoveCommand { d in if d == .left || d == .right { adjust(d == .right ? 1 : -1) } }
         }.accessibilityElement(children: .ignore).accessibilityLabel(label).accessibilityValue(percentage)
-        .accessibilityAdjustableAction { d in put(f + (d == .increment ? 0.05 : -0.05)); done?() }
+        .accessibilityAdjustableAction { d in adjust(d == .increment ? 1 : -1, step: 0.05) }
     }
 }
 

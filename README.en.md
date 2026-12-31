@@ -51,6 +51,14 @@ In Studio, change the colours, markings, face, body and accessories. Give your p
 
 Switch between the [red yarn and golden cat parts themes](docs/make-your-own.png) at the top of the window.
 
+### Adjust legs and paws (macOS only)
+
+All five animals and six heroes on Mac now have rounder legs and bigger paws. Open **Studio → Shape → Legs and paws** to adjust **Leg length** (75%–130%), **Leg thickness** (70%–140%) and **Paw size** (75%–150%) independently. Each slider changes all four legs at once, with a live preview as you drag.
+
+![The same tabby with short legs and big paws, default proportions and long, slim legs. Percentages show leg length, leg thickness and paw size in that order.](docs/limbs-en.png)
+
+Double-click a slider to return it to 100%, or click **Reset** to restore all three defaults. Studio saves these settings with each style and creates a copy the first time you edit a built-in character.
+
 ## Your language
 
 TinyTails follows your system language and supports English, 简体中文, Français, 日本語 and Español. Use the [language picker](docs/languages.png) at the top of the window to switch.

@@ -63,7 +63,7 @@ func buildRig(_ a: Animator, style s: Style, spinner: Float = -1, shadow: Float 
     tweak?(&p)
     var ground = shadow
     if let contact = a.brace, contact.edge == .bottom { ground *= 1 - contact.grip }
-    let rig = Rig(p, a.heading + a.spin, a.tail)
+    let rig = Rig(p, a.heading + a.spin, s, a.tail, a.brace)
     return rig.run(a.strategy, s, a.eyes, spinner, a.time, ground, a.wind, a.cape)
 }
 
@@ -71,7 +71,7 @@ func buildRig(_ a: Animator, style s: Style, spinner: Float = -1, shadow: Float 
 func buildRig(_ pose: Pose, style s: Style, heading: Float, eyes: EyeMode, spinner: Float, time: Float,
               shadow: Float = 1, wind: Float = 0) -> RigFrame {
     let cape = CapeMotion(phase: time * (4 + 13 * wind))
-    return Rig(pose, heading).run(RigRegistry.forSpecies(s.animal), s, eyes, spinner, time, shadow, wind, cape)
+    return Rig(pose, heading, s).run(RigRegistry.forSpecies(s.animal), s, eyes, spinner, time, shadow, wind, cape)
 }
 
 final class Rig {
@@ -79,11 +79,28 @@ final class Rig {
     let pose: Pose
     let tailMotion: TailMotion?
     private let projection: Projection
+    let limbs: LimbProportions
+    private let contact: WindowPose?
+    private let animal: Animal
     private(set) var forward = V3(), left = V3(), up = V3()
     private(set) var headScale: Float = 1, capeWind: Float = 0
     var rolling: Bool { projection.rolling }
 
-    fileprivate init(_ p: Pose, _ heading: Float, _ tail: TailMotion? = nil) {
+    fileprivate init(_ source: Pose, _ heading: Float, _ style: Style,
+                     _ tail: TailMotion? = nil, _ contact: WindowPose? = nil) {
+        limbs = style.proportions
+        animal = style.animal
+        self.contact = contact
+        // Keep the simulation in species units. Raise the shoulder and hip above
+        // planted feet, with less extension in a crouch or when curled up.
+        var p = source
+        if limbs.length != 1 && animal != .picture {
+            let amount = (limbs.length - 1) * clamp01(p.legExtension) * (1 - clamp01(p.tuck))
+            let rise = amount * clamp(p.chest.z - 6, 0, 29)
+            p.hip.z += amount * clamp(p.hip.z - 6, 0, 28)
+            p.chest.z += rise
+            p.head.z += rise
+        }
         pose = p
         tailMotion = tail
         projection = Projection(p, heading)
@@ -183,16 +200,57 @@ final class Rig {
         leg(pose.hip + V3(-1, -7, -3), pose.hr, false)
     }
 
-    /// Keep socks and boots continuous through the wrist or hock.
+    // Bears have broad soles and rabbits already have elongated feet.
+    var pawScale: Float {
+        switch animal {
+        case .bear: return 1.22 * limbs.pawSize
+        case .bunny: return 1.26 * limbs.pawSize
+        default: return 1.4 * limbs.pawSize
+        }
+    }
+
+    // Preserve the bottom of a planted paw as its radius changes. At a window
+    // the contact normal replaces "down", including during the hanging pose.
+    func pawShift(_ pad: V3, _ toe: V3, _ front: Bool, _ palm: Float, _ tip: Float, _ extra: Float) -> V3 {
+        let lift = V3(0, 0, extra / (camC * (1 + pose.squash)))
+        guard front, let contact else { return rolling ? .zero : lift }
+        let point = flat(toe) - originU
+        let heel = flat(pad) - originU
+        let inward = Float(contact.edge.inward)
+        var target = point
+        if contact.edge.vertical {
+            let rim = max(point.y * inward + tip, heel.y * inward + palm) + extra
+            target.y += contact.y - inward * rim
+        } else {
+            let rim = max(point.x * inward + tip, heel.x * inward + palm) + extra
+            target.x += contact.x - inward * rim
+        }
+        let attached = projection.pin(toe, target.x, target.y) - toe
+        return mix(rolling ? .zero : lift, attached, contact.grip)
+    }
+
+    /// Round the articulated chain without moving its endpoints along the stride.
     func jointedLeg(_ root: V3, _ joint: V3, _ ankle: V3, _ pad: V3, _ toe: V3, _ front: Bool,
                     _ upper: Float, _ middle: Float, _ lower: Float, _ palm: Float, _ tip: Float) {
+        let extra = tip * (pawScale - 1)
+        let shift = pawShift(pad, toe, front, palm, tip, extra)
+        let pad = pad + shift, toe = toe + shift
+        let curve = pose.legBend * (front ? 0.9 : 1)
+        let joint = mix(mix(root, pad, 0.39), joint, curve)
+        // Bears roll off the heel instead of lifting a high hock.
+        let ankle = animal == .bear ? ankle + shift : mix(mix(root, pad, 0.73), ankle, curve * (front ? 1 : 0.72))
+        let width = limbs.thickness
+        let upper = upper * 1.05 * mix(1, width, 0.6)
+        let middle = middle * 1.12 * width
+        let lower = lower * 1.28 * mix(1, width, 0.8)
+        let palm = palm + extra, tip = tip + extra
         let shin: Part = front ? .forelow : .hindlow
         let facing = projection.viewDir(V3(0, root.y > 0 ? 1 : -1, 0)).z
         let vertical = V3(0, 0, 1)
-        add(root, upper, joint, middle, front ? .foreleg : .hindleg, 5, vertical, 0, 0.5, facing)
-        add(joint, middle, ankle, lower, shin, 3, vertical, 0.5, 0.76, facing)
-        add(ankle, lower, pad, palm, shin, 2, vertical, 0.76, 1, facing)
-        add(pad, palm, toe, tip, .paw, 2, vertical, 0, 1, facing)
+        add(root, upper, joint, middle, front ? .foreleg : .hindleg, 6.5, vertical, 0, 0.5, facing)
+        add(joint, middle, ankle, lower, shin, 5, vertical, 0.5, 0.76, facing)
+        add(ankle, lower, pad, palm, shin, 3.6, vertical, 0.76, 1, facing)
+        add(pad, palm, toe, tip, .paw, 2.6, vertical, 0, 1, facing)
         guide([flat(root), flat(joint), flat(ankle), flat(pad), flat(toe)])
     }
 

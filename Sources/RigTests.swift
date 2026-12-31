@@ -13,6 +13,47 @@ func rigTests(_ check: (Bool, String) -> Void) {
         return a
     }
 
+    let standing = sample(.cat, .idle, 0)
+    let orange = Style.builtins[1]
+    let base = rigFrame(standing, orange)
+    let rear = base.bones[2]
+    let pawRadius = base.prims.first { $0.info.x == Part.paw.rawValue }!.b.w
+    check(abs(rear[1].x - rear[2].x) < 7 && abs(base.chest.y - originU.y - 34 * 0.9075) < 0.01,
+          "rounded hocks keep the standing cat's shoulder height")
+    check(abs(pawRadius - 7.6) < 0.05, "the standing cat has plush paws")
+    for var style in Style.builtins where style.animal != .picture && style.power == .none {
+        let a = sample(style.animal, .idle, 0)
+        let normal = rigFrame(a, style)
+        style.proportions.length = 0.75
+        let short = rigFrame(a, style)
+        style.proportions.length = 1.3
+        let tall = rigFrame(a, style)
+        check(short.chest.y < normal.chest.y && normal.chest.y < tall.chest.y &&
+              short.bones[0].last == tall.bones[0].last && short.bones[2].last == tall.bones[2].last,
+              "\(style.id) length changes shoulder height without moving toes")
+        style.proportions.thickness = 0.7
+        let thin = rigFrame(a, style)
+        style.proportions.thickness = 1.4
+        let thick = rigFrame(a, style)
+        let thigh = normal.prims.firstIndex { $0.info.x == Part.hindleg.rawValue }!
+        check(thick.prims[thigh].b.w > thin.prims[thigh].b.w && thin.bones == thick.bones,
+              "\(style.id) thickness does not alter the stride")
+        style.proportions.pawSize = 0.75
+        let small = rigFrame(a, style).prims.filter { $0.info.x == Part.paw.rawValue }
+        style.proportions.pawSize = 1.5
+        let big = rigFrame(a, style).prims.filter { $0.info.x == Part.paw.rawValue }
+        check(small.count >= 4 && zip(small, big).allSatisfy { s, b in
+            b.b.w > s.b.w && abs((b.b.y - b.b.w) - (s.b.y - s.b.w)) < 0.001
+        }, "\(style.id) paw size preserves ground contact")
+    }
+
+    let rising = sample(.cat, .sit, 1)
+    rising.play(.run)
+    rising.step(1 / 60)
+    check(rising.pose.legExtension > 0.35 && rising.pose.legExtension < 1 &&
+          rising.pose.legBend > 0.37 && rising.pose.legBend < 0.57,
+          "leg extension and bend blend when starting a run from sitting")
+
     let desktop = Animator(), preview = Animator()
     for species in Animal.allCases {
         desktop.species = species
@@ -60,6 +101,7 @@ func rigTests(_ check: (Bool, String) -> Void) {
           "rabbit takes off in pairs and lands forepaws first")
     var large = Style(animal: .bunny, head: 1.25, ears: 1.5, hero: .quake)
     large.outlineWidth = 1.4
+    large.proportions.length = 1.3
     var visible = true
     for act in [Act.sit, .loading, .leftPaw, .bothPaws, .meow] {
         let a = sample(.bunny, act, 0.05)

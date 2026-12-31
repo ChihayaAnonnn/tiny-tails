@@ -29,6 +29,21 @@ enum Accessory: String, Codable, CaseIterable, Identifiable {
     var label: String { L("wear.\(rawValue)") }
 }
 
+struct LimbProportions: Codable, Equatable {
+    static let lengthRange = 0.75...1.30, thicknessRange = 0.70...1.40, pawRange = 0.75...1.50
+    var length: Float = 1
+    var thickness: Float = 1
+    var pawSize: Float = 1
+
+    var bounded: Self {
+        func limit(_ value: Float, _ range: ClosedRange<Double>) -> Float {
+            clamp(value, Float(range.lowerBound), Float(range.upperBound))
+        }
+        return Self(length: limit(length, Self.lengthRange), thickness: limit(thickness, Self.thicknessRange),
+                    pawSize: limit(pawSize, Self.pawRange))
+    }
+}
+
 /// Everything that makes one character look different from another. Colours are "RRGGBB".
 struct Style: Codable, Identifiable, Equatable {
     var id = UUID().uuidString
@@ -58,6 +73,11 @@ struct Style: Codable, Identifiable, Equatable {
     var imageFile: String? = nil
     var hero: Power? = nil          // optional, so styles saved before heroes existed still open
     var power: Power { get { hero ?? .none } set { hero = newValue == .none ? nil : newValue } }
+    var limbs: LimbProportions? = nil
+    var proportions: LimbProportions {
+        get { limbs?.bounded ?? LimbProportions() }
+        set { limbs = newValue == LimbProportions() ? nil : newValue.bounded }
+    }
 
     static let builtins: [Style] = [
         Style(id: "midnight"),

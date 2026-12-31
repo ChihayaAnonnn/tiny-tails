@@ -36,6 +36,13 @@ func motionTests(_ check: (Bool, String) -> Void) {
             }
             style.outlineWidth = hz == 30 ? 0.6 : 1.4
             for edge in WindowEdge.allCases { replayDrag(style, edge, hz, area, check) }
+            if hz == 60 {
+                for proportions in [LimbProportions(length: 0.75, thickness: 1.4, pawSize: 1.5),
+                                    LimbProportions(length: 1.3, thickness: 0.7, pawSize: 0.75)] {
+                    style.proportions = proportions
+                    for edge in WindowEdge.allCases { replayDrag(style, edge, hz, area, check) }
+                }
+            }
         }
     }
 
@@ -139,7 +146,7 @@ private func replayDrag(_ style: Style, _ edge: WindowEdge, _ hz: Int, _ area: C
                 let point = edge.vertical ? v.y - originU.y : v.x - originU.x
                 return CGFloat(point) * inward + CGFloat(v.w + frame.u.p1.y)
             }
-            let extremity = edge.vertical ? max(extent(paw.a), extent(paw.b)) : extent(paw.b)
+            let extremity = max(extent(paw.a), extent(paw.b))
             worst = max(worst, abs(offset * inward / k - extremity))
         }
         if !edge.vertical {
@@ -156,7 +163,7 @@ private func replayDrag(_ style: Style, _ edge: WindowEdge, _ hz: Int, _ area: C
         if t > 2.5 && p.load < -0.5 && (edge.vertical || pet.anim.gait < 0) { pull = true }
         if t >= 1.4 && t < 1.7 { impact = max(impact, p.impact) }
     }
-    let label = "\(style.id) \(edge) at \(hz) Hz"
+    let label = "\(style.id) \(edge) at \(hz) Hz, paw size \(style.proportions.pawSize)"
     check(stable && held > 2 * hz && worst < 0.05, "both paws on the moving edge \(label) (gap \(worst))")
     if !edge.vertical { check(planted > 1 && slide < 0.28, "hind foot stays planted \(label) (slip \(slide))") }
     check(push && pull && impact > 0.04, "brakes and reverses on the same edge \(label)")

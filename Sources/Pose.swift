@@ -45,6 +45,7 @@ struct Pose {
     var chestR: Float = 13.5, eyeOpen: Float = 1, mouth: Float = 0, tuck: Float = 0
     var squash: Float = 0, tailWave: Float = 0.1      // squash > 0 is tall and thin, < 0 is short and wide
 
+    var legExtension: Float = 1, legBend: Float = 0.37
     var earSwing: Float = 0    // ear tips lag behind the stiffer roots
 
     /// Planted feet move backwards at constant speed, then swing forward.
@@ -61,6 +62,7 @@ struct Pose {
         p.hip = one; p.chest = one; p.head = one * 0.82; p.fl = feet; p.fr = feet; p.hl = feet; p.hr = feet; p.tailBase = one
         p.headYaw = 0.8; p.headPitch = 0.8; p.headRoll = 0.7; p.earBack = 0.95; p.tailUp = 0.55; p.tailCurl = 0.42; p.tailSide = 0.5; p.tailSideCurl = 0.4
         p.rollX = 0.8; p.rollY = 0.8; p.lift = 1; p.hipR = 1; p.chestR = 1; p.eyeOpen = 2; p.mouth = 1.4; p.tuck = 1.2; p.squash = 0.9; p.tailWave = 0.6; p.earSwing = 0.62
+        p.legExtension = 1; p.legBend = 1
         return p
     }()
     static let calm: Pose = {
@@ -68,6 +70,7 @@ struct Pose {
         p.hip = body; p.chest = body; p.head = V3(repeating: 0.55); p.fl = feet; p.fr = feet; p.hl = feet; p.hr = feet; p.tailBase = V3(repeating: 1)
         p.headYaw = 0.6; p.headPitch = 0.5; p.headRoll = 0.5; p.earBack = 0.35; p.tailUp = 0.75; p.tailCurl = 0.7; p.tailSide = 0.5; p.tailSideCurl = 0.55
         p.rollX = 0.8; p.rollY = 1; p.lift = 0.8; p.hipR = 0.6; p.chestR = 0.6; p.eyeOpen = 1; p.mouth = 0.7; p.tuck = 1; p.squash = 0.34; p.tailWave = 1; p.earSwing = 0.53
+        p.legExtension = 1; p.legBend = 1
         return p
     }()
 
@@ -239,6 +242,14 @@ final class Animator {
 
     private func target() -> Pose {
         var p = strategy.rest(time)
+        // Blend the stylized leg shape with the rest of the pose during transitions.
+        p.legBend = act == .run ? 0.57 : 0.37
+        switch act {
+        case .sleep, .roll: p.legExtension = 0
+        case .sit, .loading, .play, .fall: p.legExtension = 0.35
+        case .drag, .stretch, .wake: p.legExtension = 0.55
+        default: p.legExtension = 1
+        }
         if let brace, brace.side != 0 {
             strategy.brace(&p, phase, brace)
             strategy.finishPose(&p, act, time)
