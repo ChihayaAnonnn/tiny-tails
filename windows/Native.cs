@@ -115,11 +115,21 @@ static class SystemPointer
     {
         lock (gate)
         {
-            foreach (var id in Ids) { var c = Make(dot, scale); if (c != IntPtr.Zero && !Native.SetSystemCursor(c, id)) Native.DestroyIcon(c); }    // Windows takes over the cursor it is given
+            if (!changed) Program.GuardCursor(true);
             changed = true;
+            foreach (var id in Ids) { var c = Make(dot, scale); if (c != IntPtr.Zero && !Native.SetSystemCursor(c, id)) Native.DestroyIcon(c); }    // Windows takes over the cursor it is given
         }
     }
-    public static void Restore(bool force = false) { lock (gate) { if (!changed && !force) return; Native.SystemParametersInfo(0x57, 0, IntPtr.Zero, 0); changed = false; } }   // reload the user's own set
+    public static void Restore(bool force = false)
+    {
+        lock (gate)
+        {
+            if (!changed && !force) return;
+            if (!Native.SystemParametersInfo(0x57, 0, IntPtr.Zero, 0)) return;
+            changed = false;
+            Program.GuardCursor(false);
+        }
+    }
 
     static IntPtr Make(bool dot, double scale)
     {

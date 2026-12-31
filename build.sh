@@ -1,38 +1,33 @@
 #!/bin/zsh
-# Builds "Cat Cursor.app", zips it for download, and installs it in ~/Applications (skip with --no-install).
+# Builds "TinyTails.app", zips it for download, and installs it in ~/Applications (skip with --no-install).
 set -euo pipefail
 cd "$(dirname "$0")"
-APP="build/Cat Cursor.app"
+APP="build/TinyTails.app"
 rm -rf build
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" build/Cat.iconset
 # One app for Apple Silicon and Intel, macOS 14 and later.
 pids=()
 for arch in arm64 x86_64; do
-  swiftc -O -wmo -target $arch-apple-macos14.0 -o build/CatCursor-$arch Sources/*.swift & pids+=($!)
+  swiftc -O -wmo -target $arch-apple-macos14.0 -o build/TinyTails-$arch Sources/*.swift & pids+=($!)
 done
 for p in $pids; do wait $p; done
-lipo -create build/CatCursor-arm64 build/CatCursor-x86_64 -output "$APP/Contents/MacOS/CatCursor"
+lipo -create build/TinyTails-arm64 build/TinyTails-x86_64 -output "$APP/Contents/MacOS/TinyTails"
 
-for s in 16 32 128 256 512; do
-  "$APP/Contents/MacOS/CatCursor" --icon $s build/Cat.iconset/icon_${s}x${s}.png &
-  "$APP/Contents/MacOS/CatCursor" --icon $((s*2)) build/Cat.iconset/icon_${s}x${s}@2x.png &
-done
-wait
-iconutil -c icns -o "$APP/Contents/Resources/Cat.icns" build/Cat.iconset
+ln -s TinyTails "$APP/Contents/MacOS/CatCursor"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>Cat Cursor</string>
-    <key>CFBundleDisplayName</key><string>Cat Cursor</string>
-    <key>CFBundleIdentifier</key><string>local.catcursor</string>
-    <key>CFBundleExecutable</key><string>CatCursor</string>
+    <key>CFBundleName</key><string>TinyTails</string>
+    <key>CFBundleDisplayName</key><string>TinyTails</string>
+    <key>CFBundleIdentifier</key><string>local.tinytails</string>
+    <key>CFBundleExecutable</key><string>TinyTails</string>
     <key>CFBundleIconFile</key><string>Cat</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.4</string>
-    <key>CFBundleVersion</key><string>6</string>
+    <key>CFBundleShortVersionString</key><string>1.6.0</string>
+    <key>CFBundleVersion</key><string>7</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>CFBundleDevelopmentRegion</key><string>en</string>
     <key>CFBundleLocalizations</key><array>$(for f in Languages/*.json; do echo -n "<string>$(basename $f .json)</string>"; done)</array>
@@ -42,11 +37,30 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 cp -R Sounds Languages "$APP/Contents/Resources/"; rm -f "$APP"/Contents/Resources/Languages/*.{py,md}(N)
-codesign --force --deep --sign - -r='designated => identifier "local.catcursor"' "$APP"
-ditto -c -k --keepParent "$APP" build/Cat-Cursor.zip
-[[ "${1:-}" == "--no-install" ]] && { echo "Built: build/Cat-Cursor.zip"; exit 0; }
+# CI may have no Metal device or audio output. The same universal binary
+# can run the non-interactive checks before the GPU-generated icon is built.
+if [[ "${1:-}" == "--test" ]]; then
+  profile=$(mktemp -d)
+  trap 'rm -rf "$profile"' EXIT
+  TINYTAILS_DIR="$profile" "$APP/Contents/MacOS/TinyTails" --logictest --headless
+  exit 0
+fi
+
+pids=()
+for s in 16 32 128 256 512; do
+  "$APP/Contents/MacOS/TinyTails" --icon $s build/Cat.iconset/icon_${s}x${s}.png & pids+=($!)
+  "$APP/Contents/MacOS/TinyTails" --icon $((s*2)) build/Cat.iconset/icon_${s}x${s}@2x.png & pids+=($!)
+done
+for p in $pids; do wait $p; done
+iconutil -c icns -o "$APP/Contents/Resources/Cat.icns" build/Cat.iconset
+
+codesign --force --deep --sign - -r='designated => identifier "local.tinytails"' "$APP"
+ditto -c -k --keepParent "$APP" build/TinyTails.zip
+# Existing test and media commands still refer to this build path.
+ln -s TinyTails.app "build/Cat Cursor.app"
+[[ "${1:-}" == "--no-install" ]] && { echo "Built: build/TinyTails.zip"; exit 0; }
 mkdir -p ~/Applications
-pkill -x CatCursor 2>/dev/null || true
-rm -rf ~/Applications/"Cat Cursor.app"
+pkill -x TinyTails 2>/dev/null || true
+rm -rf ~/Applications/"TinyTails.app"
 cp -R "$APP" ~/Applications/
-echo "Installed: ~/Applications/Cat Cursor.app"
+echo "Installed: ~/Applications/TinyTails.app"

@@ -22,7 +22,17 @@ static class Effects
     }
     static readonly System.Collections.Generic.Dictionary<string, FontFamily> fonts = new System.Collections.Generic.Dictionary<string, FontFamily>();
 
-    public static bool Active(Animator a) => a.toyShow > 0.02f || a.act == Act.leftPaw || a.act == Act.rightPaw || a.act == Act.bothPaws || a.act == Act.sleep || a.act == Act.meow || a.act == Act.purr || a.act == Act.fall;
+    static float TapProgress(float t) => (t - .09f) / .3f;
+
+    // Avoid uploading a transparent ink layer before or after the effect.
+    public static bool Active(Animator a) => a.toyShow > .02f || a.act switch
+    {
+        Act.leftPaw or Act.rightPaw or Act.bothPaws => TapProgress(a.t) is > 0 and < 1,
+        Act.sleep => a.t > 1.2f,
+        Act.fall => a.t > .8f,
+        Act.meow or Act.purr => true,
+        _ => false
+    };
 
     /// Sets up `g` so that canvas units, y up, land on the picture.
     public static void Setup(Graphics g, int h, float scale, float ox = 0, float oy = 0)
@@ -43,7 +53,7 @@ static class Effects
         {
             case Act.leftPaw: case Act.rightPaw: case Act.bothPaws:
             {
-                float k = (t - 0.09f) / 0.3f; if (k <= 0 || k >= 1) break;
+                float k = TapProgress(t); if (k <= 0 || k >= 1) break;
                 var paw = f.Paw(a.act);
                 double way = Math.Atan2(Math.Sin(a.heading) * 0.42, Math.Cos(a.heading));
                 for (int i = -2; i <= 2; i++)

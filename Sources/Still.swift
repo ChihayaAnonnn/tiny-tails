@@ -5,7 +5,7 @@ enum Still {
     static func image(_ s: Style, act: Act = .idle, t: Float = 0, heading: Float = -2.3, scale: CGFloat = 2, crop: CGRect = CGRect(x: 0, y: 0, width: 240, height: 220), shadow: Float = 1, bones: Bool = false, tweak: ((inout Pose) -> Void)? = nil) -> CGImage? {
         let w = Int(crop.width * scale), h = Int(crop.height * scale)
         guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        let a = Animator(); a.heading = heading
+        let a = Animator(); a.species = s.animal; a.heading = heading
         if act == .walk { a.gait = 1.6 } else if act == .run { a.gait = 2.6 }
         a.play(act); a.seek(t)
         c.scaleBy(x: scale, y: scale); c.translateBy(x: -crop.minX, y: -crop.minY)
@@ -14,8 +14,7 @@ enum Still {
             c.draw(g, in: CGRect(x: 120 - 60, y: 46, width: 120, height: 120))
             return c.makeImage()
         }
-        var p = a.pose; tweak?(&p)
-        let f = buildRig(p, style: s, heading: heading + a.spin, eyes: a.eyes, spinner: act == .loading ? frac(t) : -1, time: t, shadow: shadow, wind: a.wind)
+        let f = buildRig(a, style: s, spinner: act == .loading ? frac(t) : -1, shadow: shadow, tweak: tweak)
         if let g = Renderer.shared.image(f, crop: crop, scale: scale) { c.draw(g, in: crop) }
         Effects.draw(c, a, f, s, bones: bones)
         return c.makeImage()
@@ -64,15 +63,15 @@ enum Still {
         for (n, s) in list.enumerated() {
             let y0 = CGFloat(H - 260 * (n + 1)); c.setFillColor(NSColor(hex: "F4F4F2").cgColor); c.fill(CGRect(x: 0, y: y0, width: 1040, height: 260)); c.setFillColor(NSColor(hex: "23252B").cgColor); c.fill(CGRect(x: 1040, y: y0, width: 520, height: 260))
             for col in 0..<3 {
-                let f = Follower(), p = Powers(); f.size = k; f.jump(to: CGPoint(x: 60, y: 90)); let dt = 1 / 60.0, end = col == 1 ? 70 : 34
+                let f = Follower(), p = Powers(); f.anim.species = s.animal; f.size = k; f.jump(to: CGPoint(x: 60, y: 90)); let dt = 1 / 60.0, end = col == 1 ? 70 : 34
                 for i in 0..<end {
                     var m = MouseSample(); m.p = col == 1 ? CGPoint(x: 260, y: 90) : CGPoint(x: 60 + CGFloat(i) * 12.5, y: 95 + 45 * sin(CGFloat(i) * 0.12)); if col == 1 { m.leftClicks = i == 60 ? 1 : 0; if i == 0 { f.jump(to: CGPoint(x: 230, y: 90)) } }
-                    f.step(dt, m); let h = CGFloat(f.anim.heading)
-                    p.step(dt, s.power, style: s, feet: f.pos, k: k, act: f.anim.act, cue: f.cue, paw: CGPoint(x: f.pos.x + cos(h) * 33 * k, y: f.pos.y + sin(h) * 14 * k))
+                    f.step(dt, m)
+                    p.step(dt, style: s, feet: f.pos, k: k, anim: f.anim, cue: f.cue)
                 }
                 let view = CGRect(x: 0, y: 0, width: 520, height: 260), o = CGPoint(x: CGFloat(col) * 520, y: y0)
                 if let g = SparkRenderer.shared.image(p.sparks(s, k: k), view, scale: 1) { c.draw(g, in: view.offsetBy(dx: o.x, dy: o.y)) }
-                let a = f.anim, r = buildRig(a.pose, style: s, heading: a.heading, eyes: a.eyes, spinner: -1, time: a.time, wind: a.wind), box = CGRect(x: 0, y: 0, width: 240, height: 220)
+                let r = rigFrame(f.anim, s), box = CGRect(x: 0, y: 0, width: 240, height: 220)
                 if let g = Renderer.shared.image(r, crop: box, scale: k) { c.draw(g, in: CGRect(x: o.x + f.pos.x - 120 * k, y: o.y + f.pos.y - 58 * k, width: 240 * k, height: 220 * k)) }
             }
         }
@@ -85,10 +84,10 @@ enum Still {
         guard let c = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
         c.setFillColor(NSColor(hex: "F4F4F2").cgColor); c.fill(CGRect(x: 0, y: 0, width: W, height: H))
         for (n, toy) in Plaything.real.enumerated() { for side in 0..<2 {
-            let a = Animator(), s = Style.builtins[[1, 0, 8, 4][(n + side) % 4]]; a.heading = side == 0 ? -2.35 : -0.8; a.toys = toy; a.play(.sit); a.snap(); a.play(.play)
+            let a = Animator(), s = Style.builtins[[1, 0, 8, 4][(n + side) % 4]]; a.species = s.animal; a.heading = side == 0 ? -2.35 : -0.8; a.toys = toy; a.play(.sit); a.snap(); a.play(.play)
             for k in 0..<cols {
                 for _ in 0..<21 { a.step(1 / 60) }
-                let f = buildRig(a.pose, style: s, heading: a.heading, eyes: a.eyes, spinner: -1, time: a.time), row = (n * 2 + side) * 2 + k / 9
+                let f = rigFrame(a, s), row = (n * 2 + side) * 2 + k / 9
                 let o = CGRect(x: (k % 9) * cw, y: H - (row + 1) * chh, width: cw, height: chh), box = CGRect(x: 0, y: 0, width: 240, height: 220)
                 c.saveGState(); c.translateBy(x: o.minX, y: o.minY); c.scaleBy(x: CGFloat(cw) / 240, y: CGFloat(cw) / 240)
                 if let g = Renderer.shared.image(f, crop: box, scale: 1) { c.draw(g, in: box) }; Effects.draw(c, a, f, s); c.restoreGState()
@@ -142,12 +141,4 @@ enum Sticker {
         out.draw(art, in: CGRect(x: 0, y: 0, width: N, height: N))
         let r = out.makeImage(); if cache.count > 30 { cache.removeAll() }; cache[key] = r; return r
     }
-}
-
-enum Store {
-    static let folder: URL = {
-        if let t = ProcessInfo.processInfo.environment["CATCURSOR_DIR"] { return URL(fileURLWithPath: t) }   // tests
-        let u = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Cat Cursor")
-        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true); return u
-    }()
 }

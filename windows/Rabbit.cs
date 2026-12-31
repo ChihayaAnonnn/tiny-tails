@@ -5,6 +5,33 @@ sealed class RabbitRig : AnimalRig
 {
     public override float MovementRate => 46;
     public override float EarResponse => .12f;
+    public override WindowProfile Window { get; } = new(Reach: 48, Height: 27, Spring: 43,
+        Stride: 58, Stance: .46f, Width: 6, Spread: 8);
+    protected override PawShape Forepaw => new(4.7f, 4, 2, Travel: 12);
+
+    protected override void BraceSide(ref Pose p, float phase, WindowPose contact)
+    {
+        // Both long feet drive together. Keep the forepaws hooked while the
+        // haunches spring up, then fold on landing, even in reverse.
+        float push = max(0, contact.Load), pull = max(0, -contact.Load);
+        float hit = contact.Impact, stance = Window.Stance;
+        float hop = Arc(phase, stance, 1) * contact.Step;
+        float coil = Arc(phase, 0, stance) * contact.Step;
+        float lean = 7 * push - 8 * pull + 3 * hit;
+        p.hip = new V3(-12 + 4 * hop, 0, 21 + 12 * hop - 5 * coil - 3 * pull);
+        p.chest = new V3(5 + lean, 0, 34 + 5 * hop - 3 * coil - 6 * push + 3 * pull - 3 * hit);
+        p.head = new V3(7 + .8f * lean, 0, 58 + 6 * hop - 3 * coil - 5 * push + 5 * pull - 4 * hit);
+        p.headYaw = -.34f * contact.Side;
+        p.headPitch = .1f - .19f * push + .2f * pull + .09f * hop - .11f * hit;
+        p.earBack = .16f + .3f * push + .46f * hop - .11f * coil + .33f * hit;
+        p.eyeOpen = 1 - .16f * coil - .5f * abs(hit);
+        p.tailUp = .2f + .5f * hop;
+        p.squash = -.06f * abs(hit);
+        V3 stride = Window.Footfall(phase, 13) * contact.Step;
+        p.hl = new V3(-11, 9, 5) + stride;
+        p.hr = new V3(-11, -9, 5) + stride;
+    }
+
     public override bool ShouldResetPhase(Act previous, Act next, bool restart) =>
         Hopping(next) && (restart || !Hopping(previous));
 
@@ -163,11 +190,11 @@ sealed class RabbitRig : AnimalRig
         {
             V3 shoulder = pose.chest + new V3(0, side * 6, -3);
             V3 pad = side > 0 ? pose.fl : pose.fr;
-            float fold = clamp01((pad.z - 5) / 12);
+            float fold = Forepaw.Fold(pad.z);
             V3 elbow = V3.Mix(shoulder, pad, .48f) + new V3(-4 - fold, 0, 0);
             V3 wrist = V3.Mix(shoulder, pad, .76f) + new V3(3 * fold, 0, 1);
-            V3 tip = pad + new V3(4 - 2 * fold, 0, -3 * fold);
-            rig.JointedLeg(shoulder, elbow, wrist, pad, tip, true, 7, 5.2f, 4.2f, 5, 4.7f);
+            V3 tip = pad + Forepaw.Offset(fold, side);
+            rig.JointedLeg(shoulder, elbow, wrist, pad, tip, true, 7, 5.2f, 4.2f, 5, Forepaw.Radius);
         }
         foreach (float side in new[] { 1f, -1f })
         {

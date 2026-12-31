@@ -110,7 +110,8 @@ sealed unsafe partial class Renderer
         }
 
         public PetFrame PresentPet(IntPtr hwnd, int w, int h, RigFrame rig, float scale,
-            float ox, float oy, Surface ink, float alpha, bool reuse, List<Spark> sparks, Layout? layout)
+            float ox, float oy, Surface ink, float alpha, bool reuse, List<Spark> sparks, Layout? layout,
+            GpuTimer timer = null)
         {
             lock (renderer)
             {
@@ -120,11 +121,13 @@ sealed unsafe partial class Renderer
                     {
                         bool created = EnsureTarget(hwnd, w, h);
                         if (layout.HasValue) Arrange(layout.Value);
+                        timer?.Poll(renderer);
                         if (!created && reuse)
                         {
                             SetOpacity(alpha);
                             return PetFrame.Reused;
                         }
+                        timer?.Begin(renderer);
                         try
                         {
                             bool trail = sparks is { Count: > 0 };
@@ -133,18 +136,20 @@ sealed unsafe partial class Renderer
                                 renderer.PaintSparks(sparks, rtv, w, h, new V4(0, 0, Rig.CanvasW, Rig.CanvasH));
                                 renderer.SetBlend(true);
                             }
-                            if (rig != null) renderer.PaintRig(rig, rtv, w, h, scale, ox, oy);
+                            if (rig != null) renderer.PaintRig(rig, rtv, w, h, scale, ox, oy, trail);
                             if (ink != null)
                             {
                                 if (renderer.inkPS == 0) renderer.inkPS = renderer.Shader("ink.hlsl", vertex: false);
                                 Upload(ink);
-                                if (rig == null) renderer.BeginQuad(rtv, width, height);
+                                // Toys, captions and bone guides can extend beyond the pet viewport.
+                                renderer.BeginQuad(rtv, width, height);
                                 renderer.SetBlend(rig != null || trail);
                                 DrawTexture(renderer.inkPS);
                             }
                         }
                         finally
                         {
+                            timer?.End(renderer);
                             if (ink != null || sparks is { Count: > 0 }) renderer.SetBlend(false);
                             renderer.UnbindTarget();
                         }

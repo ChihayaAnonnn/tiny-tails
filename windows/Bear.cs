@@ -4,6 +4,32 @@ sealed class BearRig : AnimalRig
 {
     public override float MovementRate => 37;
     public override float CadenceScale => .83f;
+    public override WindowProfile Window { get; } = new(Reach: 57, Height: 33, Spring: 26,
+        Stride: 60, Stance: .68f, Width: 11, Spread: 10);
+    protected override PawShape Forepaw => new(6.5f, 5, 0, Travel: 9, Drop: 2, Splay: 1, Ground: 6);
+
+    protected override void BraceSide(ref Pose p, float phase, WindowPose contact)
+    {
+        // Shift the whole ribcage over a supporting leg. Both feet stay down
+        // briefly at each transfer, with a second, deeper sink on a hard stop.
+        float push = max(0, contact.Load), pull = max(0, -contact.Load);
+        float beat = phase * 2 * PI, hit = contact.Impact;
+        float shift = sin(beat - .55f) * contact.Step;
+        float sink = (1 + cos(2 * beat - .8f)) * contact.Step + 6 * abs(hit);
+        float lean = 8 * push - 11 * pull + 6 * hit;
+        p.hip = new V3(-10 + 5 * push, 4 * shift, 26 - 6 * pull - sink);
+        p.chest = new V3(5 + lean, 3 * shift, 48 - 8 * push + 4 * pull - 1.3f * sink);
+        p.head = new V3(6 + .76f * lean, 2 * shift, 75 - 6 * push + 4 * pull - 1.5f * sink);
+        p.headPitch = .09f - .21f * push + .21f * pull - .16f * hit;
+        p.headRoll = -.09f * shift;
+        p.headYaw = -.35f * contact.Side;
+        p.earBack = .1f + .45f * abs(contact.Load) + .35f * abs(hit);
+        p.eyeOpen = 1 - .35f * abs(contact.Load) - .58f * abs(hit);
+        p.mouth = .38f * smooth((abs(contact.Load) - .35f) * 2);
+        p.squash = -.09f * abs(hit);
+        p.hl = new V3(-13, 13, 6) + Window.Footfall(phase, 6) * contact.Step;
+        p.hr = new V3(-13, -13, 6) + Window.Footfall(phase + .5f, 6) * contact.Step;
+    }
 
     public override Pose Rest(float time) => new Pose
     {
@@ -93,12 +119,12 @@ sealed class BearRig : AnimalRig
             float side = i % 2 == 0 ? 1 : -1;
             var pad = i switch { 0 => pose.fl, 1 => pose.fr, 2 => pose.hl, _ => pose.hr };
             // Heel and toes share the ground. Roll onto the toes before lifting.
-            float lift = clamp01((pad.z - 6) / 9);
+            float lift = Forepaw.Fold(pad.z);
             var root = front ? pose.chest + new V3(1, 11 * side, 0) : pose.hip + new V3(-1, 11 * side, 0);
             var joint = V3.Mix(root, pad, .52f) + new V3(front ? -4 : 5, 2 * side, 0);
             var heel = pad + new V3(front ? -3 : -6, 0, (front ? 3 : 1) + lift * 4);
-            var toe = pad + new V3(5, side, -2 * lift);
-            rig.JointedLeg(root, joint, heel, pad, toe, front, 11, 9.5f, 7, 7.5f, 6.5f);
+            var toe = pad + Forepaw.Offset(lift, side);
+            rig.JointedLeg(root, joint, heel, pad, toe, front, 11, 9.5f, 7, 7.5f, Forepaw.Radius);
         }
     }
 

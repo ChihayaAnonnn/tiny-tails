@@ -36,11 +36,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 check("it is on the screen, under the menu bar", f.minX >= s.minX - 18 && f.maxX <= s.maxX + 18 && f.minY >= s.minY && f.maxY <= s.maxY + 18, "\(f) in \(s)")
                 if let w = self.panel { SelfTest.snap(w.windowNumber, p) }
                 b.performClick(nil); check("a second click closes it", self.panel == nil)
-                b.performClick(nil); self.panel?.cancelOperation(nil); check("Escape closes it", self.panel == nil); exit(ok ? 0 : 1)
+                b.performClick(nil); self.panel?.cancelOperation(nil); check("Escape closes it", self.panel == nil)
+                Store.endTest()
+                exit(ok ? 0 : 1)
             } }
         }
     }
-    func applicationWillTerminate(_ n: Notification) { model.save(); overlay?.stop() }
+    func applicationWillTerminate(_ n: Notification) { model.save(); overlay?.stop(); Store.endTest() }
     func applicationShouldHandleReopen(_ a: NSApplication, hasVisibleWindows f: Bool) -> Bool { openStudio(); return true }
 
     /// The menu bar and Dock icons follow the chosen style.
@@ -49,7 +51,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let w = DispatchWorkItem { [weak self] in
             guard let self else { return }
             let s = self.model.current
-            if let i = Still.head(s, px: 66) { let g = NSImage(cgImage: i, size: NSSize(width: 22, height: 22)); g.accessibilityDescription = "Cat Cursor"; self.item.button?.image = g }
+            if let i = Still.head(s, px: 66) { let g = NSImage(cgImage: i, size: NSSize(width: 22, height: 22)); g.accessibilityDescription = "TinyTails"; self.item.button?.image = g }
             if let i = Still.appIcon(s, px: 512) { NSApp.applicationIconImage = NSImage(cgImage: i, size: NSSize(width: 256, height: 256)) }
         }
         iconWork = w; DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: w)
@@ -59,7 +61,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func openMenu() {
         if let p = panel { p.close(); return }
         guard let b = item.button else { return }
-        let v = CatMenu(model: model, yarnOut: overlay.yarn.present, throwYarn: { [weak self] in self?.panel?.close(); self?.yarn() }, customize: { [weak self] in self?.panel?.close(); self?.openStudio() }, quit: { NSApp.terminate(nil) })
+        let v = CatMenu(model: model, yarnOut: overlay.yarn.present, throwYarn: { [weak self] in self?.panel?.close(); self?.yarn() }, customize: { [weak self] in self?.panel?.close(); self?.openStudio() }, quit: { NSApp.terminate(nil) }, hasYarn: { [weak self] in self?.overlay.yarn.present == true })
         let p = MenuPanel(v, under: b) { [weak self] in self?.panel = nil; self?.item.button?.highlight(false) }
         panel = p; p.makeKeyAndOrderFront(nil); DispatchQueue.main.async { p.makeFirstResponder(nil); b.highlight(self.panel != nil) }      // no ring around the first slider until Tab is pressed
     }
@@ -68,8 +70,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc func openStudio() {
         if window == nil {
-            let w = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 940, height: 730), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-            w.title = "Cat Cursor"; w.titlebarAppearsTransparent = true; w.titleVisibility = .hidden; w.isReleasedWhenClosed = false; w.delegate = self
+            let screen = NSScreen.main?.visibleFrame.size ?? CGSize(width: 1120, height: 750)
+            let rect = CGRect(x: 0, y: 0, width: min(1120, screen.width), height: min(750, screen.height))
+            let w = NSWindow(contentRect: rect, styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            w.title = "TinyTails"; w.titlebarAppearsTransparent = true; w.titleVisibility = .hidden; w.isReleasedWhenClosed = false; w.delegate = self
             w.backgroundColor = NSColor(hex: model.look.pageHex); w.contentView = NSHostingView(rootView: Studio(model: model)); w.center(); window = w
         }
         NSApp.setActivationPolicy(.regular); window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
@@ -96,9 +100,14 @@ if let i = args.firstIndex(of: "--heroes"), args.count > i + 1 { Still.heroes(ar
 if let i = args.firstIndex(of: "--toys"), args.count > i + 1 { Still.toys(args[i + 1]); exit(0) }
 if let i = args.firstIndex(of: "--icon"), args.count > i + 2 { if let g = Still.appIcon(Style.builtins[0], px: Int(args[i + 1])!) { Still.png(g, args[i + 2]) }; exit(0) }
 if let i = args.firstIndex(of: "--badges"), args.count > i + 1 { for s in Style.builtins { if let g = Still.badge(s, px: 144) { Still.png(g, "\(args[i + 1])/badge-\(s.id).png") }; for k in Look.allCases { if let g = Still.appIcon(s, px: 256, look: k) { Still.png(g, "\(args[i + 1])/icon-\(k.rawValue)-\(s.id).png") } }; if let g = Still.image(s, heading: -2.2, scale: 3) { Still.png(g, "\(args[i + 1])/\(s.id).png") } }; exit(0) }
-if args.contains("--logictest") { exit(SelfTest.logic() ? 0 : 1) }
+if args.contains("--logictest") {
+    if !args.contains("--headless") { _ = NSApplication.shared }
+    let passed = SelfTest.logic()
+    Store.endTest()
+    exit(passed ? 0 : 1)
+}
 let app = NSApplication.shared, delegate = App()
 app.delegate = delegate
-if let i = args.firstIndex(of: "--langsheet"), args.count > i + 1 { SelfTest.langSheet(args[i + 1]); exit(0) }
+if let i = args.firstIndex(of: "--langsheet"), args.count > i + 1 { SelfTest.langSheet(args[i + 1]); Store.endTest(); exit(0) }
 app.setActivationPolicy(.accessory)
 app.run()

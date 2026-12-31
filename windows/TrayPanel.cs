@@ -29,6 +29,7 @@ sealed class TrayPanel : Window
     readonly TextBlock amount = Toy.Name("");
     readonly TextBlock stats = new() { FontSize = 11, HorizontalAlignment = HorizontalAlignment.Right };
     readonly PlaySwitch power;
+    readonly ModePicker modePicker;
     readonly UI.ToggleSwitch sounds;
     readonly PlaySlider size;
     readonly Button yarn;
@@ -57,6 +58,8 @@ sealed class TrayPanel : Window
         var body = new StackPanel { Margin = new Thickness(Inset, 12, Inset, Inset) };
         card.Children.Add(new Border { Background = Theme.Surface, CornerRadius = new CornerRadius(0, 0, 16, 16), Child = body });
         body.Children.Add(Gallery());
+        modePicker = new ModePicker(m) { Margin = new Thickness(0, 12, 0, 0) };
+        body.Children.Add(modePicker);
         var row = new DockPanel { HorizontalAlignment = HorizontalAlignment.Center };
         row.Children.Add(new Pic(28, 28, (g, _) => Toy.Ball(g, 14, 14, 13, Toy.Yarn(m) ? "F3CB57" : "C23A54", 0)));
         yarnText.FontSize = 14;
@@ -194,6 +197,7 @@ sealed class TrayPanel : Window
             power.Redraw(); size.InvalidateVisual();
         }
         bool on = model.set.enabled;
+        modePicker.Refresh(model.set.mode);
         power.IsChecked = on; power.Words.Text = L(on ? "state.on" : "state.off");
         sounds.IsChecked = model.set.sounds;
         yarn.IsEnabled = on; portrait.Opacity = yarn.Opacity = on ? 1 : .45;

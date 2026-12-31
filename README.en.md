@@ -6,7 +6,7 @@ A desktop pet for Windows and macOS. Let it follow your pointer or roam on its o
 
 ![Studio preview of a cat pushing and pulling from the side, a rabbit leaning over the top edge and a fox hanging from the bottom](docs/window-help.gif)
 
-**Preview** · [Get the preview source](https://github.com/ChihayaAnonnn/tiny-tails/tree/f55a5e8056296c048b4190cd8ef216f7b2288825) · [Run on Windows](#build-on-windows) · [Run on Mac](#build-on-mac) · [Meet more pets](docs/demo.gif)
+[Download source ZIP](https://github.com/ChihayaAnonnn/tiny-tails/archive/refs/heads/main.zip) · [Run on Windows](#build-on-windows) · [Run on Mac](#build-on-mac) · [Meet more pets](docs/demo.gif)
 
 ## Two ways to play
 
@@ -68,7 +68,7 @@ You can also switch your pet on or off from the system tray or menu bar. Quittin
 
 ## Build it yourself
 
-To try the roaming and window interactions shown above, [download the preview source](https://github.com/ChihayaAnonnn/tiny-tails/archive/f55a5e8056296c048b4190cd8ef216f7b2288825.zip) and unzip it, or run `git switch feature/macos-windows-parity` in your clone. Run the commands for your platform from the source directory.
+The `main` branch includes autonomous mode and window interactions. Unzip the [source archive](https://github.com/ChihayaAnonnn/tiny-tails/archive/refs/heads/main.zip) or clone the repository, then run the commands for your platform from the project root.
 
 On first launch, TinyTails imports existing Cat Cursor settings, custom styles, pictures and languages. The originals stay in place.
 
@@ -92,7 +92,7 @@ dotnet publish windows -c Release -r win-x64 --self-contained false -p:PublishSi
 
 `windows/out/TinyTails.exe` needs the [.NET 10 Desktop Runtime for Windows x64](https://dotnet.microsoft.com/download/dotnet/10.0). To bundle the runtime, replace `--self-contained false` with `--self-contained true -p:IncludeNativeLibrariesForSelfExtract=true`.
 
-Settings live in `%APPDATA%\TinyTails`. See the [Windows architecture guide (Chinese)](https://github.com/ChihayaAnonnn/tiny-tails/blob/f55a5e8056296c048b4190cd8ef216f7b2288825/docs/windows-architecture.md) for mode switching, window interactions, animation and rendering.
+Settings live in `%APPDATA%\TinyTails`. See the [Windows architecture guide (Chinese)](docs/windows-architecture.md) for mode switching, window interactions, animation and rendering.
 
 </details>
 
@@ -107,6 +107,8 @@ open build/TinyTails.app
 
 This creates a universal `TinyTails.app` for Apple Silicon and Intel, plus `TinyTails.zip`. Omit `--no-install` to install in `~/Applications`.
 
+Closing Studio leaves your pet running. Click the pet icon in the Mac menu bar to reopen Studio, switch modes or quit TinyTails.
+
 <details>
 <summary>Mac source files, tests and media</summary>
 
@@ -116,6 +118,9 @@ This creates a universal `TinyTails.app` for Apple Silicon and Intel, plus `Tiny
 | `Rig.swift` | The bones |
 | `Renderer.swift` | The GPU drawing |
 | `Follower.swift` | Reactions to the mouse |
+| `AutonomousController.swift` | Walking, playing and resting in Autonomous mode |
+| `WindowTracker.swift` | Tracking window positions during a drag |
+| `Frames.swift` | Frame rate control |
 | `Style.swift` | The built-in characters |
 | `Powers.swift` | The superheroes' powers |
 | `Toys.swift` | The toys, and how they are played with |

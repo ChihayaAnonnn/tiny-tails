@@ -32,12 +32,13 @@ sealed partial class Studio : UI.FluentWindow
     };
     readonly ScrollViewer panel = Scroller();
     readonly PlaySwitch power;
+    readonly ModePicker modePicker;
     readonly Button bone, delete;
     readonly Button[] tabs = new Button[6];
     readonly UI.Flyout talk = new() { Placement = PlacementMode.Bottom, Padding = new Thickness(0) };
     DateTime hushed;
     readonly List<Button> looks = new();
-    static readonly string[] Names = { "edit.coat", "edit.face", "edit.shape", "edit.extras", "edit.sticker", "tab.cursor" };
+    static readonly string[] Names = { "edit.coat", "edit.face", "edit.shape", "edit.extras", "edit.sticker", "tab.settings" };
     readonly Dictionary<Act, Button> moves = new Dictionary<Act, Button>();
     readonly FrameClock previewClock = new();
     readonly PetPainter preview = new();
@@ -59,6 +60,7 @@ sealed partial class Studio : UI.FluentWindow
         MinWidth = Math.Min(940, area.Width); MinHeight = Math.Min(610, area.Height);
         Width = Math.Min(area.Width, 1160); Height = Math.Min(area.Height, 780);
         power = new PlaySwitch(model, "", true) { VerticalAlignment = VerticalAlignment.Center };
+        modePicker = new ModePicker(model) { Margin = new Thickness(13, 13, 13, 0) };
         AutomationProperties.SetName(power, Title);
         power.Click += (_, _) => model.Toggle(power.IsChecked == true);
         globe = ControlButton(null, Globe); globe.Height = ButtonHeight;
@@ -140,18 +142,22 @@ sealed partial class Studio : UI.FluentWindow
         var d = new Microsoft.Win32.SaveFileDialog { FileName = "my-language.json", Filter = "JSON|*.json" }; if (d.ShowDialog(this) != true) return;
         Try(() => { System.IO.File.WriteAllText(d.FileName, Lang.Template()); System.Diagnostics.Process.Start("explorer.exe", "/select,\"" + d.FileName + "\""); Notify(L("language.created")); });
     }
-    void Play(Act a) { act = a; previewCue = a; Colours(); if (a == Act.play) anim.toys = Toys.Read(model.set.toy); anim.play(a, true); }
+    void Play(Act a) { StopWindowPreview(); act = a; previewCue = a; Colours(); if (a == Act.play) anim.toys = Toys.Read(model.set.toy); anim.play(a, true); }
     void Tab(int i) { tab = i; form = ""; Fill(); panel.ScrollToTop(); }
 
     void Tick(object o, EventArgs e)
     {
         var now = ((RenderingEventArgs)e).RenderingTime; if (now == last || WindowState == WindowState.Minimized) return;
         bool foreground = IsActive;
-        if (!previewClock.PreviewDue(now.TotalSeconds, foreground, act, model.set.previewFps)) return;
+        if (!previewClock.PreviewDue(now.TotalSeconds, foreground, demo == null ? act : Act.walk, model.set.previewFps)) return;
         float dt = last == TimeSpan.Zero ? 1 / 60f : M.clamp((float)(now - last).TotalSeconds, 0.001f, 0.05f); last = now;
         // Replay only on the stage. Sound belongs to the button press, not the loop.
-        if (anim.finished) { anim.play(act, true); previewCue = act; }
-        anim.gait = act == Act.run ? 2.7f : 1.5f; anim.step(dt);
+        if (demo != null) demo.Step(dt, model.Current.outlineWidth);
+        else
+        {
+            if (anim.finished) { anim.play(act, true); previewCue = act; }
+            anim.gait = act == Act.run ? 2.7f : 1.5f; anim.step(dt);
+        }
         // Use the actual nested Viewbox transform, including the workspace scale and DPI.
         var source = System.Windows.Interop.HwndSource.FromVisual(stage) as System.Windows.Interop.HwndSource;
         if (source == null || stage.ActualWidth <= 0 || !stage.IsVisible || dialogs.Content != null)
@@ -169,14 +175,16 @@ sealed partial class Studio : UI.FluentWindow
             (float)(pixels.Height / h), (float)pixels.Left, (float)pixels.Top);
         var layout = new Renderer.Composition.Layout(transform, h * CropTop / StageHeight, h * (CropTop + StageVisible) / StageHeight);
 
-        // The preview runs in place. Carry the trail backwards through the fixed canvas.
+        // Only in-place actions need synthetic trail motion. The window demo has real foot positions.
         var s = model.Current;
-        float speed = anim.act == Act.run ? 420 : 0;
+        float speed = demo == null && anim.act == Act.run ? 420 : 0;
         var drift = Rig.ProjectGround(-M.cos(anim.heading) * speed, -M.sin(anim.heading) * speed);
-        var frame = powers.Step(dt, s, new(Rig.OriginX, Rig.OriginY), 1, anim, previewCue, new(drift.x, drift.y));
+        var feet = demo?.Pet.pos ?? new P2(Rig.OriginX, Rig.OriginY);
+        var frame = powers.Step(dt, s, new((float)feet.x, (float)feet.y), stageScale, stagePet,
+            demo == null ? previewCue : demo.Pet.cue, new(drift.x, drift.y));
         previewCue = null;
-        var sparks = powers.Empty ? null : powers.Sparks(s, 1);
-        var result = preview.Draw(source.Handle, anim, s, w, h, w / (float)Rig.CanvasW, 0, 0, 1,
+        var sparks = powers.Empty ? null : powers.Sparks(s, stageScale);
+        var result = preview.Draw(source.Handle, stagePet, s, w, h, stageScale * w / Rig.CanvasW, stageX, stageY, 1,
             bones, !foreground, sparks, layout, frame);
         if (result != PetFrame.Dropped)
         {
@@ -208,6 +216,9 @@ sealed partial class Studio : UI.FluentWindow
     void Refresh()
     {
         var s = model.Current;
+        modePicker.Refresh(model.set.mode);
+        if (model.set.mode != PetMode.Autonomous || !RigRegistry.For(s.animal).CanBrace) StopWindowPreview();
+        else if (demo != null && !demo.Matches(s)) PreviewWindow(demo.Edge);
         anim.Species = s.animal;
         var strike = moves[Act.bothPaws];
         string hint = Act.bothPaws.Label();
@@ -259,11 +270,11 @@ sealed partial class Studio : UI.FluentWindow
             tabs[i].Visibility = pic && i > 0 && i < 4 ? Visibility.Collapsed : Visibility.Visible;
             Highlight(tabs[i], i == open);
         }
-        string need = open == 5 ? "cursor " + model.set.look : $"{open} {model.set.look} {s.animal} {s.pattern == Pattern.solid} {s.pattern >= Pattern.suit} {s.accessory == Accessory.none} {s.hero == Power.none}";
+        string need = open == 5 ? $"settings {model.set.look} {model.set.mode} {RigRegistry.For(s.animal).CanBrace}" : $"{open} {model.set.look} {s.animal} {s.pattern == Pattern.solid} {s.pattern >= Pattern.suit} {s.accessory == Accessory.none} {s.hero == Power.none}";
         if (need != form)
         {
             string was = Keyboard.FocusedElement is FrameworkElement k && side.IsAncestorOf(k) ? AutomationProperties.GetName(k) : ""; form = need; side.Children.Clear(); updates.Clear();
-            if (open == 5) CursorForm(); else StyleForm(s, open);
+            if (open == 5) SettingsForm(); else StyleForm(s, open);
             if (was != "") Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => Inside(side).FirstOrDefault(x => x.Focusable && AutomationProperties.GetName(x) == was)?.Focus()));
         }
         filling = true; foreach (var u in updates) u(s); filling = false;
@@ -407,10 +418,10 @@ sealed partial class Studio : UI.FluentWindow
 
     PlaySlider cursorSize;
     void SyncSize() { if (tab == 5 && cursorSize != null) cursorSize.Value = model.set.size; }
-    void CursorForm()
+    void SettingsForm()
     {
         var c = model.set;
-        UI.ToggleSwitch dot = null;
+        bool pointer = c.mode == PetMode.Pointer;
         Slider Level(string key, double min, Func<double> get, Action<double> put)
         {
             var slider = new Slider { Minimum = min, Maximum = 1, SmallChange = .01, LargeChange = .1,
@@ -432,21 +443,36 @@ sealed partial class Studio : UI.FluentWindow
             return slider;
         }
         void Line() => side.Children.Add(new Border { Height = 1, Background = Edge, Margin = new Thickness(0, 8, 0, 12) });
+        if (!pointer)
+        {
+            bool canBrace = RigRegistry.For(model.Current.animal).CanBrace;
+            Note(L(canBrace ? "mode.autonomousHint" : "mode.stickerHint"));
+            if (canBrace) PreviewChoices();
+            Line();
+        }
         cursorSize = Slide(L("cursor.size"), "size", 36, 150, _ => c.size, model.SetSize);
         Level("cursor.opacity", 0.3, () => c.opacity, v => c.opacity = v); Line();
         FrameRatePicker("fps.desktop", c.desktopFps, value => c.desktopFps = value);
         FrameRatePicker("fps.preview", c.previewFps, value => c.previewFps = value, allowDisplay: true);
         Note(L("fps.note")); Line();
-        ToyTiles(); Line();
-        Check(L("cursor.hideArrow"), () => c.hidePointer, v => { c.hidePointer = v; dot.IsEnabled = v; model.SaveSoon(); });
-        dot = Check(L("cursor.dot"), () => c.showDot, v => { c.showDot = v; model.SaveSoon(); }); dot.IsEnabled = c.hidePointer;
-        Check(L("cursor.typing"), () => c.hideTyping, v => { c.hideTyping = v; model.SaveSoon(); }); Check(L("cursor.naps"), () => c.naps, v => { c.naps = v; model.SaveSoon(); }); Line();
+        ToyTiles(pointer); Line();
+        if (pointer)
+        {
+            UI.ToggleSwitch dot = null;
+            Check(L("cursor.hideArrow"), () => c.hidePointer, v => { c.hidePointer = v; dot.IsEnabled = v; model.SaveSoon(); });
+            dot = Check(L("cursor.dot"), () => c.showDot, v => { c.showDot = v; model.SaveSoon(); }); dot.IsEnabled = c.hidePointer;
+            Check(L("cursor.typing"), () => c.hideTyping, v => { c.hideTyping = v; model.SaveSoon(); });
+        }
+        Check(L(pointer ? "cursor.naps" : "mode.naps"), () => c.naps, v => { c.naps = v; model.SaveSoon(); }); Line();
         Check(L("cursor.sounds"), () => c.sounds, v => { model.SetSounds(v); model.Sound(Act.meow); });
         var vol = Level("cursor.volume", 0.05, () => c.soundVolume, v => { c.soundVolume = v; model.Sound(Act.meow); });
         updates.Add(_ => vol.IsEnabled = c.sounds); Line();
         Check(L("cursor.login"), () => model.AtLogin, v => { try { model.AtLogin = v; } catch (Exception e) when (e is UnauthorizedAccessException || e is System.Security.SecurityException) { Tell(L("cursor.loginRefused", "reason", e.Message)); } Fill(); }); Line();
-        Head(L("cursor.reactsTitle"));
-        Note(string.Join("\n", new[] { "click", "drag", "scroll", "volume", "gentle", "hard", "opening", "alone" }.Select(k => L("reacts." + k))));
+        if (pointer)
+        {
+            Head(L("cursor.reactsTitle"));
+            Note(string.Join("\n", new[] { "click", "drag", "scroll", "volume", "gentle", "hard", "opening", "alone" }.Select(k => L("reacts." + k))));
+        }
         Note(L("cursor.shortcut", "keys", "Ctrl + Alt + Shift + C"));
     }
 
@@ -500,17 +526,19 @@ sealed partial class Studio : UI.FluentWindow
         Row(L("edit.power"), grid); grid.Margin = new Thickness(0, 0, -6, 6);
     }
 
-    void ToyTiles()
+    void ToyTiles(bool pointer)
     {
+        string title = L(pointer ? "toy.title" : "mode.toys");
         var grid = new UniformGrid { Columns = 3 };
         foreach (Plaything k in Enum.GetValues(typeof(Plaything)))
         {
             string name = L("toy." + k); var l = new TextBlock { Text = name, FontSize = 11.5, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap }; var p = new StackPanel(); p.Children.Add(new Image { Source = Source(Toys.Picture(k, 92)), Width = 46, Height = 46 }); p.Children.Add(l);
             var f = new Border { CornerRadius = new CornerRadius(10), Padding = new Thickness(3, 4, 3, 5), Child = p }; var b = Bare(f, () => { model.set.toy = k.ToString(); model.SaveSoon(); if (k != Plaything.none) Play(Act.play); Fill(); });     // show it at once
-            b.Tag = "tile"; b.Margin = new Thickness(0, 0, 6, 6); AutomationProperties.SetName(b, L("toy.title") + ": " + name); grid.Children.Add(b);
+            b.Tag = "tile"; b.Margin = new Thickness(0, 0, 6, 6); AutomationProperties.SetName(b, title + ": " + name); grid.Children.Add(b);
             updates.Add(s => { bool on = Toys.Read(model.set.toy) == k; SelectTile(f, l, on); l.FontWeight = on ? FontWeights.Bold : FontWeights.Normal; AutomationProperties.SetItemStatus(b, on ? L("state.on") : ""); });
         }
-        Row(L("toy.title"), grid); grid.Margin = new Thickness(0, 0, -6, 6); Note(L("toy.note"));
+        Row(title, grid); grid.Margin = new Thickness(0, 0, -6, 6);
+        if (pointer) Note(L("toy.note"));
     }
 
     /// For the tests: a picture of the window's contents.
@@ -533,10 +561,10 @@ sealed partial class Studio : UI.FluentWindow
                 void Add() => g.DrawImage(BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, shot.bits, w * h * 4, w * 4), area);
                 if (!powers.Empty)
                 {
-                    Renderer.Shared.DrawPowersBitmap(powers.Sparks(model.Current, 1), shot, new V4(0, 0, Rig.CanvasW, Rig.CanvasH));
+                    Renderer.Shared.DrawPowersBitmap(powers.Sparks(model.Current, stageScale), shot, new V4(0, 0, Rig.CanvasW, Rig.CanvasH));
                     Add();
                 }
-                Still.Snapshot(shot, anim, model.Current, w / (float)Rig.CanvasW, bones: bones);
+                Still.Snapshot(shot, stagePet, model.Current, stageScale * w / Rig.CanvasW, bones, stageX, stageY);
                 Add();
                 g.Pop();
             }
@@ -553,7 +581,8 @@ sealed partial class Studio : UI.FluentWindow
     public void OpenTab(int i) => Tab(i);
     public bool PreviewLit { get; private set; }
     internal bool PreviewVisible => previewVisible;
-    internal (Act move, float time, Animal species) Preview => (anim.act, anim.t, anim.Species);
+    internal WindowPose? PreviewContact => stagePet.brace;
+    internal (Act move, float time, Animal species) Preview => (stagePet.act, stagePet.t, stagePet.Species);
     internal void TestDelete() => delete.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
     internal UI.ContentDialog CurrentDialog => dialogs.Content as UI.ContentDialog;
     public void TestMove(Act a) => moves[a].RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));

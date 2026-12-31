@@ -51,9 +51,12 @@ static class Store
     }
 }
 
+enum PetMode { Pointer, Autonomous }
+
 sealed class Settings
 {
     public string selected = "midnight", language = "", look = "yarn", toy = "yarn";       // no language follows the computer
+    public volatile PetMode mode = PetMode.Pointer;
     public bool enabled = true, hidePointer = true, showDot = true, hideTyping = true, naps = true, sounds = false;
     public double size = 72, opacity = 1, soundVolume = 0.5;
     public volatile int desktopFps = FrameClock.DefaultDesktop; // read by the overlay thread
@@ -71,7 +74,7 @@ sealed class Model
     public readonly List<Style> custom = new List<Style>();
     volatile Style now = Style.Builtins[0];
     public Style Current => now;                    // the cat's thread reads this, so a style is replaced, never changed in place
-    public event Action Changed;                    // the style, or the list of styles
+    public event Action Changed;                    // selected style, library or shared settings
     public event Action Toggled, Spoke;             // Spoke: another language was chosen
     Timer saving;
 
@@ -80,6 +83,7 @@ sealed class Model
         string s = Path.Combine(Store.Folder, "settings.json"), l = Path.Combine(Store.Folder, "styles.json");
         try { if (File.Exists(s)) set = JsonSerializer.Deserialize<Settings>(File.ReadAllText(s), Store.Json) ?? set; } catch (Exception e) when (e is JsonException or InvalidOperationException or IOException or UnauthorizedAccessException) { }
         set.size = Math.Max(36, Math.Min(150, set.size)); set.opacity = Math.Max(0.3, Math.Min(1, set.opacity)); set.soundVolume = Math.Max(0.05, Math.Min(1, set.soundVolume));
+        if (!Enum.IsDefined(set.mode)) set.mode = PetMode.Pointer;
         if (!FrameClock.Limits.Contains(set.desktopFps)) set.desktopFps = FrameClock.DefaultDesktop;
         if (set.previewFps != FrameClock.FollowDisplay && !FrameClock.Limits.Contains(set.previewFps)) set.previewFps = FrameClock.FollowDisplay;
         Lang.Use(set.language); Red = set.look != "parts";
@@ -119,6 +123,13 @@ sealed class Model
     {
         if (set.size == value) return;
         set.size = value; SaveSoon(); SizeChanged?.Invoke();
+    }
+    public void SetMode(PetMode mode)
+    {
+        if (set.mode == mode) return;
+        set.mode = mode;
+        SaveSoon();
+        Changed?.Invoke();
     }
     public void Toggle(bool on) { if (set.enabled == on) return; set.enabled = on; SaveSoon(); Toggled?.Invoke(); }
     // Each unmute starts a fresh session. A queued sound from before mute must never resume.

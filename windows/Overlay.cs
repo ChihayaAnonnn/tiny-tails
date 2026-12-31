@@ -71,7 +71,8 @@ sealed class PetPainter : IDisposable
 
     public PetFrame Draw(IntPtr hwnd, Animator a, Style style, int w, int h, float scale,
         float ox, float oy, float alpha, bool bones = false, bool cacheIdle = true,
-        List<Spark> sparks = null, Renderer.Composition.Layout? layout = null, RigFrame frame = null)
+        List<Spark> sparks = null, Renderer.Composition.Layout? layout = null, RigFrame frame = null,
+        Renderer.GpuTimer timer = null)
     {
         frame ??= Still.Build(a, style);
         bool picture = style.animal == Animal.picture;
@@ -92,7 +93,7 @@ sealed class PetPainter : IDisposable
             Still.Decorate(ink, a, frame, style, scale, ox, oy, bones);
         }
         var result = gpu.PresentPet(hwnd, w, h, picture ? null : frame, scale, ox, oy,
-            extras ? ink : null, alpha, reuse, sparks, layout);
+            extras ? ink : null, alpha, reuse, sparks, layout, timer);
         if (result == PetFrame.Dropped) cache.Clear();
         return result;
     }
@@ -106,7 +107,8 @@ sealed class PetLayer : Layer
     readonly PetPainter painter = new();
 
     public PetFrame Draw(Animator a, Style style, int w, int h, float scale, float ox, float oy, float alpha,
-        RigFrame frame = null) => painter.Draw(Handle, a, style, w, h, scale, ox, oy, alpha, frame: frame);
+        RigFrame frame = null, Renderer.GpuTimer timer = null) =>
+        painter.Draw(Handle, a, style, w, h, scale, ox, oy, alpha, frame: frame, timer: timer);
 
     public override void Hide()
     {
@@ -131,6 +133,9 @@ sealed class Ears : OverlayWindow
     static readonly object gate = new();
     static nint target;
     public int left, right, other, events; public double scroll;
+    bool swapped, busy, menu;
+    uint lastInput;
+    float? volume;
 
     static bool Register(nint hwnd) => Native.RegisterRawInputDevices(
         new[] { new Native.RAWDEVICE { page = 1, usage = 2, flags = hwnd == 0 ? Remove : InputSink, target = hwnd } },
@@ -170,6 +175,40 @@ sealed class Ears : OverlayWindow
         if ((mouse.buttons & 0xC00) != 0) scroll += mouse.wheel / 120.0 * 6;
     }
 
+    static bool Down(int key) => (Native.GetAsyncKeyState(key) & 0x8000) != 0;
+
+    public MouseSample Sample(Native.POINT at, double scale, bool refresh)
+    {
+        float? said = null;
+        if (refresh)
+        {
+            swapped = Native.GetSystemMetrics(23) != 0;
+            var v = SystemVolume.Read();
+            if (v is float a && volume is float b && Math.Abs(a - b) > .004f) said = a;
+            volume = v;
+            var ci = new Native.CURSORINFO { size = Marshal.SizeOf<Native.CURSORINFO>() };
+            busy = Native.GetCursorInfo(ref ci) && (ci.cursor == SystemPointer.Starting || ci.cursor == SystemPointer.Wait);
+            var gt = new Native.GUITHREAD { size = Marshal.SizeOf<Native.GUITHREAD>() };
+            menu = Native.GetGUIThreadInfo(0, ref gt) && (gt.flags & 0x14) != 0;
+        }
+        // Something was typed if Windows saw input but the mouse did nothing.
+        // Never infer a keystroke from activity before this pointer session.
+        var li = new Native.LASTINPUT { size = 8 };
+        Native.GetLastInputInfo(ref li);
+        var sample = new MouseSample
+        {
+            p = new P2(at.x / scale, -at.y / scale),
+            left = Down(swapped ? 2 : 1), right = Down(swapped ? 1 : 2), other = Down(4),
+            leftClicks = swapped ? right : left, rightClicks = swapped ? left : right, otherClicks = other,
+            scroll = scroll, volume = said, busy = busy, small = menu,
+            typed = lastInput != 0 && li.time != lastInput && events == 0
+        };
+        lastInput = li.time;
+        left = right = other = events = 0;
+        scroll = 0;
+        return sample;
+    }
+
     protected override void Release()
     {
         // Raw input has a single process-wide target. A retiring thread must
@@ -190,10 +229,12 @@ sealed class Overlay
     readonly object session = new();
     volatile Thread thread;
     readonly ConcurrentQueue<Action<Yarn>> todo = new();
-    public Follower follower;
+    public PetController follower;
     public volatile bool HasYarn;
     /// Self-test only: replaces the real mouse, and sees every finished frame.
-    public Func<double, MouseSample?> script; public Func<Hearing> hearing = Reach.Now; public Action<double, Follower> watch; public Action done;
+    public Func<double, MouseSample?> script; public Func<Hearing> hearing = Reach.Now; public Action<double, PetController> watch; public Action done;
+    // Self-test can switch inputs or end the session before showing any HWND.
+    internal Func<PetController, bool> modeStarted;
     public Exception failed;
     volatile FrameStats stats;
     public string Stats => stats?.summary;
@@ -221,8 +262,6 @@ sealed class Overlay
     }
     public void ToggleYarn() => todo.Enqueue(yarn => { if (yarn.Present) yarn.Remove(); else yarn.Toss(); });
 
-    static bool Down(int key) => (Native.GetAsyncKeyState(key) & 0x8000) != 0;
-
     void Loop()
     {
         // Stop bounds the UI wait. Even after a slow GPU shutdown, the next
@@ -233,7 +272,7 @@ sealed class Overlay
             failed = null;
             bool timer = Native.timeBeginPeriod(1) == 0;
             try { RunFrames(); }
-            catch (Exception e) { failed = e; SystemPointer.Restore(true); Program.Oops(e); }
+            catch (Exception e) { failed = e; SystemPointer.Restore(); Program.Oops(e); }
             finally
             {
                 todo.Clear();
@@ -244,6 +283,29 @@ sealed class Overlay
         }
     }
 
+    bool Autonomous => script == null && model.set.mode == PetMode.Autonomous;
+
+    static Native.POINT ScreenPoint(P2 p, double scale) =>
+        new() { x = (int)Math.Floor(p.x * scale), y = (int)Math.Floor(-p.y * scale) };
+
+    static WorkArea Workspace(nint display, double scale)
+    {
+        var info = new Native.MONITORINFO { size = Marshal.SizeOf<Native.MONITORINFO>() };
+        if (!Native.GetMonitorInfo(display, ref info))
+            return new WorkArea(0, -Native.GetSystemMetrics(1) / scale, Native.GetSystemMetrics(0) / scale, 0);
+        var b = info.work;
+        return new WorkArea(b.l / scale, -b.b / scale, b.r / scale, -b.t / scale);
+    }
+
+    static WorkArea? Destination(WindowSample? window, nint display, double scale)
+    {
+        if (window is not WindowSample w) return null;
+        // Express both work areas at the pet's current scale until its feet cross.
+        var center = new P2((w.Left + w.Right) * .5, (w.Top + w.Bottom) * .5);
+        var target = Native.MonitorFromPoint(ScreenPoint(center, scale), 2);
+        return target == display ? null : Workspace(target, scale);
+    }
+
     void RunFrames()
     {
         stats = new FrameStats();
@@ -251,92 +313,146 @@ sealed class Overlay
         using var trace = diagnostics ? FrameTrace.Open() : null;
         using var power = new PowerLayer();
         using var yarn = new Yarn();
-        using (var win = new PetLayer()) using (var ears = new Ears())
+        using var win = new PetLayer();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        double S = 1, fade = 1, scripted = 0;
+        follower = null;
+        while (Thread.CurrentThread == thread)
         {
-            follower = new Follower();
-            Native.GetCursorPos(out var at); double S = Native.Scale(at), before = 0, slow = 1, raise = 0, fade = 1, scripted = 0;
-            follower.jump(new P2(at.x / S + 60, -at.y / S + 30));
-            float? volume = SystemVolume.Read(), said = null; bool busy = false, menu = false, typing = false, away = false, swapped = false, deaf = false; uint lastInput = 0; string pointer = "";
-            var clock = System.Diagnostics.Stopwatch.StartNew();
-            while (Thread.CurrentThread == thread)
+            // Only mode-specific input resources change. Keep the HWNDs, GPU
+            // surfaces, toys and physical position across a live switch.
+            bool autonomous = Autonomous;
+            using var ears = autonomous ? null : new Ears();
+            using var tracker = autonomous ? new WindowTracker() : null;
+            var previous = follower;
+            var at = previous == null ? default : ScreenPoint(previous.pos, S);
+            if (!autonomous) Native.GetCursorPos(out at);
+            var display = Native.MonitorFromPoint(at, 2);
+            double oldScale = S;
+            S = Native.MonitorScale(display);
+            var area = autonomous ? Workspace(display, S) : default;
+            var start = previous != null ? new P2(previous.pos.x * oldScale / S, previous.pos.y * oldScale / S)
+                : autonomous ? new P2((area.Left + area.Right) * .5, area.Bottom + 48)
+                : new P2(at.x / S + 60, -at.y / S + 30);
+            PetController pet = autonomous ? new AutonomousController(start) : new Follower();
+            if (pet is Follower pointer) pointer.jump(start);
+            if (previous != null) pet.anim.heading = previous.anim.heading;
+            follower = pet;
+            if (modeStarted?.Invoke(pet) == false) return;
+
+            double before = clock.Elapsed.TotalSeconds, slow = 1, raise = 0;
+            bool typing = false, away = false, deaf = false;
+            string cursor = "";
+            while (Thread.CurrentThread == thread && autonomous == Autonomous)
             {
                 OverlayWindow.Pump();
                 while (todo.TryDequeue(out var job)) job(yarn);
-                double now = clock.Elapsed.TotalSeconds, dt = Math.Max(0.001, Math.Min(0.05, now - before)); before = now; slow += dt; raise += dt;
-                if (Native.GetCursorPos(out var spot)) at = spot;       // refused on the permission screen: stay where we were
-                var ci = new Native.CURSORINFO { size = System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.CURSORINFO)) }; bool known = Native.GetCursorInfo(ref ci);
-
-                if (slow > 0.2)     // things that only need checking a few times a second
+                double now = clock.Elapsed.TotalSeconds, dt = Math.Clamp(now - before, .001, .05);
+                before = now; slow += dt; raise += dt;
+                bool refresh = slow > .2;
+                if (refresh)
                 {
-                    slow = 0; swapped = Native.GetSystemMetrics(23) != 0;
-                    double s2 = Native.Scale(at); if (s2 != S) { follower.jump(new P2(follower.pos.x * S / s2, follower.pos.y * S / s2)); S = s2; power.Clear(); }     // moved to a screen with another zoom level
-                    var v = SystemVolume.Read(); if (v is float a && volume is float b && Math.Abs(a - b) > 0.004f) said = a; volume = v;
-                    busy = known && (ci.cursor == SystemPointer.Starting || ci.cursor == SystemPointer.Wait);
-                    var gt = new Native.GUITHREAD { size = System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.GUITHREAD)) };
-                    menu = Native.GetGUIThreadInfo(0, ref gt) && (gt.flags & 0x14) != 0;
-                    away = script == null && Native.SHQueryUserNotificationState(out int q) == 0 && q == 3;       // a full-screen game
-                    var hears = script == null ? hearing() : Hearing.all; deaf = hears != Hearing.all; away |= hears == Hearing.elsewhere;
-                    if (!away) win.Raise();     // the taskbar comes forward whenever it is used
+                    slow = 0;
+                    away = script == null && Native.SHQueryUserNotificationState(out int q) == 0 && q == 3;
+                    var hears = script == null ? hearing() : Hearing.all;
+                    deaf = hears != Hearing.all; away |= hears == Hearing.elsewhere;
+                    if (!away) win.Raise();
                 }
-                // Something was typed if Windows saw input and the mouse did nothing. No key is ever read.
-                // Windows hides clicks in administrator programs from us, so there the guess would be wrong.
-                var li = new Native.LASTINPUT { size = 8 }; Native.GetLastInputInfo(ref li); bool typed = li.time != lastInput && ears.events == 0; lastInput = li.time;
-                MouseSample m;
-                if (script != null) { scripted += dt; if (!(script(scripted) is MouseSample x)) { done?.Invoke(); return; } m = x; }
+
+                if (autonomous) at = ScreenPoint(pet.pos, S);
+                else if (Native.GetCursorPos(out var spot)) at = spot;
+                var monitor = autonomous || refresh ? Native.MonitorFromPoint(at, 2) : display;
+                if (refresh || display != monitor)
+                {
+                    display = monitor;
+                    double next = Native.MonitorScale(display);
+                    if (next != S)
+                    {
+                        if (pet is AutonomousController roaming) roaming.Rescale(S / next);
+                        else ((Follower)pet).jump(new P2(pet.pos.x * S / next, pet.pos.y * S / next));
+                        S = next;
+                        power.Clear();
+                    }
+                    if (autonomous) area = Workspace(display, S);
+                }
+
+                double k = model.set.size / 100;
+                var style = model.Current;
+                pet.size = k; pet.allowSleep = model.set.naps; pet.toy = Toys.Read(model.set.toy);
+                pet.anim.Species = style.animal;
+                var was = pet.pos;
+                bool held = false;
+                if (pet is AutonomousController free)
+                {
+                    var window = away ? null : tracker.Sample(S);
+                    free.outlineWidth = style.outlineWidth;
+                    free.step(dt, window, area, Destination(window, display, S));
+                }
                 else
                 {
-                    m = new MouseSample { p = new P2(at.x / S, -at.y / S), left = Down(swapped ? 2 : 1), right = Down(swapped ? 1 : 2), other = Down(4), leftClicks = swapped ? ears.right : ears.left, rightClicks = swapped ? ears.left : ears.right, otherClicks = ears.other, scroll = ears.scroll, volume = said, busy = busy, small = menu, typed = typed };
-                    said = null;
+                    var f = (Follower)pet;
+                    MouseSample m;
+                    if (script != null)
+                    {
+                        scripted += dt;
+                        if (script(scripted) is not MouseSample x) { done?.Invoke(); return; }
+                        m = x;
+                    }
+                    else m = ears.Sample(at, S, refresh);
+                    held = m.left;
+                    // Administrator windows can hide clicks from us. Do not
+                    // mistake a missed click for keyboard input.
+                    if (m.typed && !deaf && model.set.hideTyping && f.idle > .3) typing = true;
+                    f.step(dt, m);
+                    if (f.idle < .05 || deaf || f.calm > 30 && f.anim.act == Act.play) typing = false;
+
+                    // Windows reloads the system pointers on theme changes.
+                    string want = script != null || !model.set.hidePointer || away ? "own" : (model.set.showDot && !typing ? "dot" : "none") + S;
+                    if (want != cursor || raise > 2)
+                    {
+                        if (want == "own") SystemPointer.Restore();
+                        else SystemPointer.Replace(want.StartsWith("dot"), S);
+                        cursor = want; raise = 0;
+                    }
                 }
-                if (typed && !deaf && model.set.hideTyping && follower.idle > 0.3) typing = true;
-                ears.left = ears.right = ears.other = ears.events = 0; ears.scroll = 0;
-
-                double k = model.set.size / 100; follower.size = k; follower.allowSleep = model.set.naps; follower.toy = Toys.Read(model.set.toy);
-                var style = model.Current;
-                follower.anim.Species = style.animal;
-                var was = follower.pos; follower.step(dt, m);
-                if (script == null && follower.cue is Act cue) model.Sound(cue);
-                if (follower.idle < 0.05 || deaf || follower.calm > 30 && follower.anim.act == Act.play) typing = false;     // long over: come back and play
-
-                // The arrow becomes the dot. Asked again now and then, because Windows reloads its pointers when the theme changes.
-                string want = script != null || !model.set.hidePointer || away ? "own" : (model.set.showDot && !typing ? "dot" : "none") + S;
-                if (want != pointer || raise > 2) { if (want == "own") SystemPointer.Restore(); else SystemPointer.Replace(want.StartsWith("dot"), S); pointer = want; }
-                if (raise > 2) raise = 0;
+                if (script == null && pet.cue is Act cue) model.Sound(cue);
 
                 fade += ((typing || away ? 0 : 1) - fade) * (1 - Math.Exp(-10 * dt));
                 double alpha = fade * model.set.opacity;
                 trace?.StartStep();
-                var frame = power.Step(dt, style, follower, alpha);
+                var frame = power.Step(dt, style, pet, alpha);
                 trace?.FinishStep();
-                bool quiet = power.Empty && follower.idle > 1.5 && M.hypot(follower.pos.x - was.x, follower.pos.y - was.y) < 0.05 && !yarn.Moving;
+                bool quiet = power.Empty && pet.idle > 1.5 && M.hypot(pet.pos.x - was.x, pet.pos.y - was.y) < 0.05 && !yarn.Moving;
                 bool hidden = fade <= 0.01 && script == null;
-                int fps = hidden ? 0 : FrameClock.Rate(follower, quiet, fade < 0.99 || typing || away, model.set.desktopFps);
+                int fps = hidden ? 0 : FrameClock.Rate(pet, quiet, fade < 0.99 || typing || away, model.set.desktopFps);
                 if (script != null || pacer.Due(now, fps))
                 {
                     long started = System.Diagnostics.Stopwatch.GetTimestamp();
                     trace?.Begin(started);
                     // Keep a stable swap chain through the menu shrink animation. The
                     // canvas stays anchored at the feet, only the pose scale changes.
-                    double size = S * k, z = size * follower.shrink;
-                    double x0 = follower.pos.x * S - Rig.OriginX * z, y0 = -follower.pos.y * S + Rig.OriginY * z;
+                    double size = S * k, z = size * pet.shrink;
+                    double x0 = pet.pos.x * S - Rig.OriginX * z, y0 = -pet.pos.y * S + Rig.OriginY * z;
                     int left = (int)Math.Floor(x0), bottom = (int)Math.Ceiling(y0);
                     int w = (int)Math.Ceiling(Rig.CanvasW * size) + 1, h = (int)Math.Ceiling(Rig.CanvasH * size) + 1;
-                    var result = win.Draw(follower.anim, style, w, h, (float)z, (float)((left - x0) / z),
-                        (float)((y0 - bottom) / z), (float)alpha, frame);
+                    var result = win.Draw(pet.anim, style, w, h, (float)z, (float)((left - x0) / z),
+                        (float)((y0 - bottom) / z), (float)alpha, frame, trace?.Gpu);
                     trace?.PetDrawn(result);
-                    power.Present(style, follower, S, alpha, win, trace);
+                    power.Present(style, pet, S, alpha, win, trace);
                     trace?.FinishEffects();
                     if (result != PetFrame.Dropped) win.Place(left, bottom - h, w, h);
                     if (result == PetFrame.Presented || !power.Empty) stats.Record(started);
                     trace?.End();
-                    watch?.Invoke(scripted, follower);
+                    watch?.Invoke(scripted, pet);
                 }
                 else if (hidden) win.Hide();
-                yarn.Step(dt, at, m.left, S); HasYarn = yarn.Present;
+                yarn.Step(dt, autonomous ? null : at, held, S); HasYarn = yarn.Present;
                 stats.Update(now);
                 if (script != null) Thread.Sleep(8);
                 else pacer.Wait(now, clock.Elapsed.TotalSeconds, away);
             }
+            if (!autonomous) SystemPointer.Restore();
+            power.Clear();
         }
     }
 }
@@ -355,7 +471,7 @@ sealed class PowerLayer : IDisposable
     public void Clear() { powers.Clear(); Hide(); }
     void Hide() { if (showing) win.Show(false); showing = false; }
 
-    public RigFrame Step(double dt, Style style, Follower f, double alpha)
+    public RigFrame Step(double dt, Style style, PetController f, double alpha)
     {
         if (disabled) return null;
         if (alpha <= .01) { Clear(); return null; }
@@ -365,7 +481,7 @@ sealed class PowerLayer : IDisposable
         return frame;
     }
 
-    public void Present(Style style, Follower f, double scale, double alpha, Layer animal, FrameTrace trace = null)
+    public void Present(Style style, PetController f, double scale, double alpha, Layer animal, FrameTrace trace = null)
     {
         if (Empty) return;
         var at = new Native.POINT { x = (int)(f.pos.x * scale), y = (int)(-f.pos.y * scale) };
@@ -510,10 +626,19 @@ sealed class Yarn : IDisposable
     public void Remove() { win?.Dispose(); win = null; grabbed = false; }
     public void Dispose() => Remove();
 
-    public void Step(double dt, Native.POINT p, bool held, double scale)
+    public void Step(double dt, Native.POINT? pointer, bool held, double scale)
     {
         if (win == null) return;
         if (gone) { Remove(); return; }
+        // In autonomous mode only a direct grab on the ball needs the cursor.
+        // Keep its last point on the ball so the first drag sample is local.
+        var p = pointer ?? new Native.POINT { x = (int)x, y = (int)y };
+        if (pointer == null && grabbed)
+        {
+            if (Native.GetCursorPos(out var spot)) p = spot;
+            scale = Native.Scale(p); // The ball and autonomous pet can be on different displays.
+            held = (Native.GetAsyncKeyState(Native.GetSystemMetrics(23) != 0 ? 2 : 1) & 0x8000) != 0;
+        }
         double px = (p.x - lx) / dt, py = (p.y - ly) / dt, r = R * S; lx = p.x; ly = p.y; bool was = Moving;
         if (grabbed)
         {
@@ -523,7 +648,7 @@ sealed class Yarn : IDisposable
         else
         {
             double ox = x - p.x, oy = y - p.y, d = M.hypot(ox, oy), sp = M.hypot(px, py);
-            if (!held && d < r + 4 && sp > 420 * S) { double n = Math.Max(d, 1), push = Math.Min(700 * S, sp * 0.45); vx = ox / n * push * 0.4 + px / sp * push; vy = oy / n * push * 0.4 + py / sp * push; }
+            if (pointer != null && !held && d < r + 4 && sp > 420 * S) { double n = Math.Max(d, 1), push = Math.Min(700 * S, sp * 0.45); vx = ox / n * push * 0.4 + px / sp * push; vy = oy / n * push * 0.4 + py / sp * push; }
             x += vx * dt; y += vy * dt; spin += vx * dt / r; double f = Math.Exp(-1.5 * dt); vx *= f; vy *= f;
             if (M.hypot(vx, vy) < 3) vx = vy = 0;
             // A released ball can stay on a different display from the pointer.

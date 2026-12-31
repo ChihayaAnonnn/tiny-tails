@@ -84,6 +84,10 @@ sealed class Animator
     internal AnimalRig Strategy { get; private set; } = RigRegistry.For(Animal.cat);
     internal TailMotion Tail { get; private set; }
     internal CapeMotion cape;
+    internal WindowPose? brace;
+
+    // The initial species is already cat, so its setter need not run.
+    public Animator() => Tail = Strategy.CreateTailMotion();
 
     public Animal Species
     {
@@ -93,6 +97,7 @@ sealed class Animator
             if (field == value) return;
             Strategy = RigRegistry.For(value);
             field = value;
+            brace = null;
             phase = 0;
             motion = default;
             pose = target();
@@ -132,7 +137,9 @@ sealed class Animator
         if (a == Act.roll) rollAngle = 0;
         if (a == Act.play) toy = toys.Pick();
     }
-    float Cadence => gait * Strategy.CadenceScale;
+    public static float WalkGait(double speed) => (float)Math.Clamp(speed / 55, 1.1, 2.6);
+    // Only a side brace derives its stride directly from the planted feet.
+    float Cadence => brace is { Side: not 0 } ? gait : gait * Strategy.CadenceScale;
 
     public void seek(float x)
     {
@@ -174,6 +181,8 @@ sealed class Animator
         if (act == Act.roll) { pose.rollY = goal.rollY; motion.rollY = 0; }
         pose.squash = clamp(pose.squash, -0.22f, 0.2f); pose.eyeOpen = clamp01(pose.eyeOpen); pose.mouth = max(0, pose.mouth); pose.tuck = clamp01(pose.tuck);
         pose.earBack = clamp(pose.earBack, -0.15f, 1);
+        if (brace is WindowPose contact)
+            Strategy.Plant(ref pose, ref motion, goal, heading, contact);
         if (act != Act.roll) { pose.tailUp = max(-0.35f, pose.tailUp); pose.tailCurl = max(-0.12f, pose.tailCurl); }
         Tail?.Step(pose, heading + spin, dt);
         cape.Step(dt, heading + spin, motion.chest.z + motion.lift, push, wind);
@@ -202,6 +211,12 @@ sealed class Animator
     Pose target()
     {
         var p = Strategy.Rest(time);
+        if (brace is { Side: not 0 } contact)
+        {
+            Strategy.Brace(ref p, phase, contact);
+            Strategy.FinishPose(ref p, act, time);
+            return p;
+        }
         float breathe = sin(time * 2.4f);
         switch (act) {
         case Act.idle: case Act.purr: case Act.meow: case Act.leftPaw: case Act.rightPaw: case Act.bothPaws:
@@ -264,6 +279,14 @@ sealed class Animator
             if (time > twitchAt) { p.earBack += 0.3f; }
         }
         Strategy.FinishPose(ref p, act, time);
+        if (brace is { Edge: WindowEdge.Bottom })
+        {
+            // Hang the original drag pose from the lower rim. Leave space
+            // below the hips for long tails within the overlay canvas.
+            p.rollY = -PI / 2;
+            p.rollX = .32f;
+            p.lift += 24;
+        }
         return p;
     }
 }

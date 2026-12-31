@@ -94,9 +94,9 @@ struct Ball: View {
 /// A ball of yarn that rolls along and leaves a strand behind, which wobbles for a moment.
 private struct Rope: View {
     let f: CGFloat
-    @State private var from = Date.distantPast
-    @State private var push = 0.0
-    @State private var live = false
+    @ViewState private var from = Date.distantPast
+    @ViewState private var push = 0.0
+    @ViewState private var live = false
     @Environment(\.accessibilityReduceMotion) private var calm
     var body: some View {
         TimelineView(.animation(paused: !live)) { now in
@@ -125,13 +125,23 @@ struct PlaySlider: View {
     let label: String, part: Bit, look: Look, style: Style, range: ClosedRange<Double>
     @Binding var value: Double
     var done: (() -> Void)?
-    @State private var grab: CGFloat?
+    @ViewState private var grab: CGFloat?
     @FocusState private var focused: Bool
     private var f: CGFloat { CGFloat(max(0, min(1, (value - range.lowerBound) / (range.upperBound - range.lowerBound)))) }
     private func put(_ x: CGFloat) { value = range.lowerBound + Double(max(0, min(1, x))) * (range.upperBound - range.lowerBound) }
+    private var percentage: String {
+        let percent = part == .size ? value : value * 100
+        return "\(Int(percent.rounded()))%"
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(label).font(.system(size: 12.5, weight: .semibold))
+            HStack {
+                Text(label).font(.system(size: 12.5, weight: .semibold))
+                if part == .size || part == .volume || part == .opacity {
+                    Spacer()
+                    Text(percentage).font(.system(size: 12).monospacedDigit()).foregroundStyle(look.soft)
+                }
+            }
             GeometryReader { g in
                 let R: CGFloat = look == .yarn ? 18 : 20, run = max(1, g.size.width - 2 * R)
                 ZStack(alignment: .leading) {
@@ -149,7 +159,7 @@ struct PlaySlider: View {
             .overlay { if focused { RoundedRectangle(cornerRadius: 10).stroke(Color.accentColor, lineWidth: 2) } }
             .focusable(interactions: .edit).focused($focused).focusEffectDisabled()
             .onMoveCommand { d in if d == .left || d == .right { put(f + (d == .right ? 0.04 : -0.04)); done?() } }
-        }.accessibilityElement(children: .ignore).accessibilityLabel(label).accessibilityValue("\(Int((f * 100).rounded())) %")
+        }.accessibilityElement(children: .ignore).accessibilityLabel(label).accessibilityValue(percentage)
         .accessibilityAdjustableAction { d in put(f + (d == .increment ? 0.05 : -0.05)); done?() }
     }
 }
@@ -171,28 +181,31 @@ struct PlayToggle: ToggleStyle {
     }
 }
 
-/// Ready-made colours, and a well for any other one.
-struct Swatches: View {
-    let label: String, look: Look
-    @Binding var hex: String
-    static let all = ["050505", "FFFFFF", "8A5A3C", "F08A2C", "F3CB57", "D8382E", "F2A0B5", "8E4FD0", "3E86D0"]
+/// Both panels use the same controls and update the same saved mode.
+struct ModePicker: View {
+    @ObservedObject var model: Model
+
+    private func choice(_ mode: PetMode, _ key: String, _ symbol: String) -> some View {
+        let selected = model.mode == mode, look = model.look
+        let hint = L(key + "Hint")
+        return Button {
+            if !selected { model.mode = mode }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: symbol).font(.system(size: 13))
+                Text(L(key)).font(.system(size: 12.5, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.75)
+            }.padding(.horizontal, 5).frame(maxWidth: .infinity).frame(height: 31)
+                .foregroundStyle(selected ? look.ink : .black)
+                .background(Capsule().fill(selected ? look.accent : .clear)).contentShape(Capsule())
+        }.buttonStyle(.plain).help(hint).accessibilityLabel(L(key)).accessibilityHint(hint)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(label).font(.system(size: 12.5, weight: .semibold))
-            HStack(spacing: 4) {
-                ZStack {
-                    Circle().fill(AngularGradient(colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red], center: .center)); Circle().fill(Color.hex(hex)).padding(5).overlay(Circle().stroke(.white, lineWidth: 1.5).padding(5))
-                    ColorPicker(L("edit.anyColour"), selection: Binding(get: { Color.hex(hex) }, set: { hex = NSColor($0).hex }), supportsOpacity: false).labelsHidden().scaleEffect(0.7).opacity(0.02)
-                }.frame(width: 27, height: 27).clipShape(Circle()).help(L("edit.anyColour"))
-                ForEach(Self.all, id: \.self) { h in
-                    let on = h.caseInsensitiveCompare(hex) == .orderedSame
-                    Button { hex = h } label: {
-                        Group { if look == .yarn { Ball(color: .hex(h), side: 24) } else { Circle().fill(Color.hex(h)).overlay(Circle().stroke(.black.opacity(0.18))).frame(width: 23, height: 23).padding(0.5) } }
-                            .padding(1).overlay { if on { Circle().stroke(.black, lineWidth: 2).padding(-2) } }
-                    }.buttonStyle(.plain).accessibilityLabel("\(label) #\(h)").accessibilityAddTraits(on ? .isSelected : [])
-                }
-            }
-        }
+        HStack(spacing: 3) {
+            choice(.pointer, "mode.pointer", "cursorarrow")
+            choice(.autonomous, "mode.autonomous", "pawprint.fill")
+        }.padding(3).background(Capsule().fill(.black.opacity(0.065)))
     }
 }
 
@@ -275,56 +288,121 @@ private struct Ears: Shape {
         return p
     }
 }
+private struct FrameInfo: View {
+    @ObservedObject var stats: FrameStats
+    var body: some View {
+        Text(stats.summary).font(.system(size: 11).monospacedDigit()).lineLimit(1)
+    }
+}
+
+private struct MenuGallery: View {
+    @ObservedObject var model: Model
+    @ViewState private var centered: String?
+    private var styles: [Style] { model.custom.reversed() + Style.builtins }
+
+    private func arrow(_ forward: Bool) -> some View {
+        Button {
+            let all = styles
+            let index = all.firstIndex { $0.id == (centered ?? model.selected) } ?? 0
+            let next = min(all.count - 1, max(0, index + (forward ? 3 : -3)))
+            withAnimation { centered = all[next].id }
+        } label: {
+            Image(systemName: forward ? "chevron.right" : "chevron.left")
+                .font(.system(size: 12, weight: .bold)).foregroundStyle(model.look.soft)
+                .frame(width: 23, height: 45).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(L("menu.style") + (forward ? " →" : " ←"))
+    }
+
+    var body: some View {
+        HStack(spacing: 2) {
+            arrow(false)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 4) {
+                    ForEach(styles) { s in
+                        let selected = s.id == model.selected
+                        Button { model.selected = s.id } label: {
+                            Image(nsImage: Thumbs.image(s, 44)).frame(width: 44, height: 44)
+                                .background(RoundedRectangle(cornerRadius: 12).fill(selected ? model.look.accent.opacity(0.25) : .black.opacity(0.05)))
+                                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? model.look.accent : .clear, lineWidth: 1.5))
+                        }.buttonStyle(.plain).id(s.id).help(s.title).accessibilityLabel(s.title)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }.scrollTargetLayout()
+            }.frame(height: 46).scrollPosition(id: $centered, anchor: .center)
+                .onChange(of: model.selected, initial: true) { _, id in centered = id }
+            arrow(true)
+        }.padding(.horizontal, 7)
+    }
+}
+
 struct CatMenu: View {
     @ObservedObject var model: Model
     var yarnOut: Bool, throwYarn: () -> Void, customize: () -> Void, quit: () -> Void
-    static let edge: CGFloat = 18                                  // room for the shadow
-    var body: some View {
-        let s = model.current, look = model.look, pic = s.animal == .picture, fur = pic ? "F3CB57" : (s.pattern.rawValue >= 6 ? s.fur2 : s.fur), dark = NSColor(hex: fur).luma < 0.55
-        VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(s.title).font(.system(size: 19, weight: .bold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.7)
-                    Toggle(isOn: $model.enabled) { Text(L(model.enabled ? "state.on" : "state.off")).font(.system(size: 13, weight: .semibold)) }.toggleStyle(PlayToggle(look: look, style: s, plain: true))
-                        .padding(.leading, 11).padding(.trailing, 6).frame(height: 36).background(Capsule().fill(.white)).foregroundStyle(.black).accessibilityLabel("Cat Cursor").help("⌃⌥⌘C")
-                }.foregroundStyle(dark ? .white : .black)
-                Spacer(minLength: 0)
-                Image(nsImage: Thumbs.image(s, 104)).frame(width: 104, height: 100).opacity(model.enabled ? 1 : 0.45).accessibilityHidden(true)
-            }.padding(.leading, 20).padding(.trailing, 12).padding(.top, Ears.up + 6).padding(.bottom, 4)
+    var hasYarn: (() -> Bool)? = nil
+    static let edge: CGFloat = 18 // room for the shadow
 
-            VStack(alignment: .leading, spacing: 13) {
-                ScrollViewReader { sc in
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(model.custom.reversed() + Style.builtins) { x in
-                                Button { model.selected = x.id } label: { Image(nsImage: Thumbs.image(x)).resizable().frame(width: 50, height: 50).padding(3).background(RoundedRectangle(cornerRadius: 14).fill(x.id == model.selected ? look.accent.opacity(0.4) : .black.opacity(0.05))) }
-                                    .buttonStyle(.plain).id(x.id).help(x.title).accessibilityLabel(x.title).accessibilityAddTraits(x.id == model.selected ? .isSelected : [])
-                            }
-                        }.padding(.horizontal, 16)
-                    }.onAppear { sc.scrollTo(model.selected, anchor: .center) }
-                }
+    private var header: some View {
+        HStack(spacing: 6) {
+            Image(nsImage: Thumbs.image(model.current, 70)).frame(width: 70, height: 70)
+                .opacity(model.enabled ? 1 : 0.45).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("TinyTails").font(.system(size: 12, weight: .semibold)).foregroundStyle(model.look.soft)
+                Text(model.current.title).font(.system(size: 17, weight: .bold, design: .rounded))
+                    .lineLimit(1).minimumScaleFactor(0.7).help(model.current.title)
+            }
+            Spacer(minLength: 0)
+            Toggle(isOn: $model.enabled) {
+                Text(L(model.enabled ? "state.on" : "state.off")).font(.system(size: 12, weight: .semibold))
+            }.toggleStyle(PlayToggle(look: model.look, style: model.current, plain: true))
+                .accessibilityLabel("TinyTails").help("⌃⌥⌘C")
+        }.padding(.leading, 8).padding(.trailing, 16).padding(.top, Ears.up).padding(.bottom, 4)
+    }
+
+    private var yarn: some View {
+        let out = hasYarn?() ?? yarnOut
+        return Button(action: throwYarn) {
+            HStack(spacing: 10) {
+                Ball(color: model.look == .yarn ? .hex("F3CB57") : Look.yarn.accent, side: 30)
+                Text(L(out ? "menu.yarnAway" : "menu.yarnThrow"))
+                    .font(.system(size: 13.5, weight: .bold)).lineLimit(2).multilineTextAlignment(.leading)
+            }.padding(.horizontal, 10).frame(maxWidth: .infinity).frame(height: 44)
+                .background(RoundedRectangle(cornerRadius: 14).fill(model.look.accent))
+                .foregroundStyle(model.look.ink).contentShape(Rectangle())
+        }.buttonStyle(.plain).disabled(!model.enabled).opacity(model.enabled ? 1 : 0.45)
+    }
+
+    var body: some View {
+        let s = model.current, look = model.look
+        VStack(spacing: 0) {
+            header
+            VStack(alignment: .leading, spacing: 10) {
+                MenuGallery(model: model)
                 Group {
-                    Button(action: throwYarn) {
-                        HStack(spacing: 10) { Ball(color: look == .yarn ? .hex("F3CB57") : Look.yarn.accent, side: 32); Text(L(yarnOut ? "menu.yarnAway" : "menu.yarnThrow")).font(.system(size: 13.5, weight: .bold)).lineLimit(2).multilineTextAlignment(.leading); Spacer(minLength: 0) }
-                            .padding(.horizontal, 12).frame(height: 48).background(RoundedRectangle(cornerRadius: 15).fill(look.accent)).foregroundStyle(look.ink).contentShape(Rectangle())
-                    }.buttonStyle(.plain).disabled(!model.enabled).opacity(model.enabled ? 1 : 0.45)
+                    ModePicker(model: model)
+                    yarn
                     PlaySlider(label: L("cursor.size"), part: .size, look: look, style: s, range: 36...150, value: $model.size)
                     Toggle(isOn: Binding(get: { model.sounds }, set: { model.sounds = $0; model.sound(.meow) })) { Text(L("menu.sounds")).font(.system(size: 12.5, weight: .semibold)) }.toggleStyle(PlayToggle(look: look, style: s))
+                    HStack {
+                        Text("⌃⌥⌘C").font(.system(size: 12))
+                        Spacer()
+                        if model.enabled { FrameInfo(stats: model.stats) }
+                    }.foregroundStyle(look.soft)
                     HStack(spacing: 8) {
                         foot(L("menu.customize"), "paintbrush.fill", customize).keyboardShortcut(",", modifiers: .command)
                         foot(L("menu.quit"), "power", quit).keyboardShortcut("q", modifiers: .command)
                     }
                 }.padding(.horizontal, 16)
             }.padding(.vertical, 14).background(look.card)
-        }.frame(width: 300).foregroundStyle(.black).background(Color.hex(fur)).clipShape(Ears())
-        .background(Ears().fill(Color.hex(fur)).shadow(color: .black.opacity(0.35), radius: 9, y: 4)).overlay(Ears().stroke(.black.opacity(0.12), lineWidth: 1))
-        .padding(Self.edge).preferredColorScheme(.light)
+        }.frame(width: 300).foregroundStyle(.black).background(look.page).clipShape(Ears())
+            .background(Ears().fill(look.page).shadow(color: .black.opacity(0.35), radius: 9, y: 4))
+            .overlay(Ears().stroke(.black.opacity(0.12), lineWidth: 1))
+            .padding(Self.edge).preferredColorScheme(.light)
     }
+
     private func foot(_ t: String, _ icon: String, _ a: @escaping () -> Void) -> some View {
         Button(action: a) { HStack(spacing: 6) { Image(systemName: icon).font(.system(size: 11)); Text(t).font(.system(size: 12, weight: .semibold)).lineLimit(2).minimumScaleFactor(0.75).multilineTextAlignment(.leading) }.padding(.horizontal, 6).frame(maxWidth: .infinity).frame(height: 36).background(RoundedRectangle(cornerRadius: 12).fill(.black.opacity(0.07))).contentShape(Rectangle()) }.buttonStyle(.plain)
     }
 }
-extension NSColor { var luma: CGFloat { let c = usingColorSpace(.sRGB) ?? self; return 0.3 * c.redComponent + 0.59 * c.greenComponent + 0.11 * c.blueComponent } }
 
 /// Holds the menu under the icon, and closes it when you click anywhere else.
 final class MenuPanel: NSPanel {

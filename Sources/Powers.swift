@@ -20,24 +20,34 @@ enum Glow: Float { case bolt = 0, flame, flake, star, ring, smoke, rock, core }
 final class Powers {
     private struct Bit { var p: CGPoint, v: CGVector, age = 0.0, life: Double, r: CGFloat, grow: CGFloat, turn: CGFloat, spin: CGFloat, kind: Glow, color: SIMD4<Float>, fall: CGFloat = 0, floor: CGFloat = -.infinity }
     private struct Arc { var pts: [CGPoint], age = 0.0, life: Double, w: CGFloat, color: SIMD4<Float> }
-    private var bits: [Bit] = [], arcs: [Arc] = [], trail: [(p: CGPoint, t: Double, on: Bool)] = [], clock = 0.0, owed: CGFloat = 0, nextIdle = 1.5, strands: [[CGFloat]] = [], strandAt = 0.0
+    private var bits: [Bit] = [], arcs: [Arc] = [], trail: [(p: CGPoint, t: Double)] = [], clock = 0.0, owed: CGFloat = 0, nextIdle = 1.5, strands: [[CGFloat]] = [], strandAt = 0.0
     private var kind = Power.none
-    var empty: Bool { bits.isEmpty && arcs.isEmpty && !trail.contains { $0.on } }
-    func clear() { bits = []; arcs = []; trail = [] }
+    private var species = Animal.cat
+    private var previousFeet: CGPoint?, pending: Act?, running = false
+    var empty: Bool { bits.isEmpty && arcs.isEmpty && trail.isEmpty && pending == nil }
+    func clear() {
+        bits.removeAll(keepingCapacity: true); arcs.removeAll(keepingCapacity: true); trail.removeAll(keepingCapacity: true)
+        clock = 0; strandAt = 0; owed = 0; nextIdle = 1.5
+        previousFeet = nil; pending = nil; running = false
+    }
 
     private static func c(_ h: String, _ a: Float = 1) -> SIMD4<Float> { var x = NSColorCache.rgba(h); x.w = a; return x }
     private func r(_ a: CGFloat, _ b: CGFloat) -> CGFloat { .random(in: a...b) }
 
     /// `feet` is where the hero stands, `k` points per rig unit, `drift` moves everything (the preview runs on the spot).
-    func step(_ dt: Double, _ power: Power, style s: Style, feet: CGPoint, k: CGFloat, act: Act, cue: Act?, paw: CGPoint, drift: CGVector = .zero, quiet: Bool = false) {
-        if power != kind { clear(); kind = power }
+    @discardableResult
+    func step(_ dt: Double, style s: Style, feet: CGPoint, k: CGFloat, anim: Animator, cue: Act?,
+              drift: CGVector = .zero, quiet: Bool = false, frame: RigFrame? = nil) -> RigFrame? {
+        let power = s.animal == .picture ? Power.none : s.power
+        if power != kind || species != s.animal { clear(); kind = power; species = s.animal }
+        guard power != .none, k > 0 else { return frame }
         clock += dt
-        let d = CGFloat(dt), main = Self.c(s.accent), second = Self.c(s.accessoryColor)
+        let d = CGFloat(dt), friction = CGFloat(exp(-2.2 * dt))
         for i in bits.indices {
             bits[i].age += dt; bits[i].v.dy -= bits[i].fall * k * d
             bits[i].p.x += (bits[i].v.dx + drift.dx) * d; bits[i].p.y += (bits[i].v.dy + drift.dy) * d
             if bits[i].fall > 0, bits[i].p.y < bits[i].floor { bits[i].p.y = bits[i].floor; bits[i].v.dy *= -0.35; bits[i].v.dx *= 0.6 }
-            let f = CGFloat(exp(-2.2 * dt)); bits[i].v.dx *= f; if bits[i].fall == 0 { bits[i].v.dy *= f }
+            bits[i].v.dx *= friction; if bits[i].fall == 0 { bits[i].v.dy *= friction }
             bits[i].r += bits[i].grow * k * d; bits[i].turn += bits[i].spin * d
         }
         bits.removeAll { $0.age >= $0.life || $0.r <= 0 }
@@ -45,25 +55,45 @@ final class Powers {
         arcs.removeAll { $0.age >= $0.life }
         for i in trail.indices { trail[i].p.x += drift.dx * d; trail[i].p.y += drift.dy * d }
         trail.removeAll { clock - $0.t > 0.34 }
-        guard power != .none, !quiet else { return }
+        let was = previousFeet ?? feet, act = anim.act
+        let dist = hypot(feet.x - was.x - drift.dx * d, feet.y - was.y - drift.dy * d)
+        previousFeet = feet
+        if quiet { pending = nil; running = false; return frame }
 
-        let last = trail.last?.p ?? feet, dx = feet.x - last.x, dy = feet.y - last.y, dist = hypot(dx, dy), speed = dist / max(d, 0.001) / k
-        let fast = act == .run || (act == .drag || act == .walk) && speed > 170
-        trail.append((feet, clock, fast))
-        let body = CGPoint(x: feet.x, y: feet.y + 30 * k)
+        // Emit once at impact, even if a long press holds the paw down.
+        if cue == .leftPaw || cue == .rightPaw || cue == .bothPaws { pending = cue }
+        if pending != act { pending = nil }
+        let contact = pending != nil && anim.t >= 0.13
+        let idle = (act == .idle || act == .sit) && clock > nextIdle
+        let speed = dist / max(d, 0.001) / k
+        let fast = dist < 600 && (act == .run || (act == .drag || act == .walk) && speed > 170)
+        if fast && !running { trail.removeAll(keepingCapacity: true); owed = 0 }
+        running = fast
+        guard fast || contact || idle || cue == .meow || cue == .fall else { return frame }
 
-        if fast, power != .lightning, dist < 600 {
-            owed += min(16, dist / k / (power == .fire ? 3.2 : power == .shadow ? 4.5 : 6) + 0.25)
+        let f = frame ?? rigFrame(anim, s)
+        func point(_ p: V2) -> CGPoint {
+            CGPoint(x: feet.x + CGFloat(p.x - originU.x) * k, y: feet.y + CGFloat(p.y - originU.y) * k)
+        }
+        let main = Self.c(s.accent), second = Self.c(s.accessoryColor)
+        let source = point(HeroMoves.trail(power, f)), last = trail.last?.p ?? source
+        if fast { trail.append((source, clock)) }
+        if fast, power != .lightning {
+            let gap: CGFloat = power == .fire ? 3.2 : power == .shadow ? 4.5 : 6
+            owed += min(16, dist / k / gap + 15 * d)
             while owed >= 1 {
-                owed -= 1; let u = r(0, 1), at = CGPoint(x: last.x + dx * u + r(-9, 9) * k, y: last.y + dy * u + r(8, 48) * k)
+                owed -= 1
+                let u = r(0, 1)
+                let at = CGPoint(x: last.x + (source.x - last.x) * u + r(-3, 3) * k,
+                                 y: last.y + (source.y - last.y) * u + r(-3, 3) * k)
                 switch power {
                 case .fire: flame(at, k, main, second)
                 case .ice:
                     if r(0, 1) < 0.55 { bits.append(Bit(p: at, v: CGVector(dx: r(-20, 20) * k, dy: r(-25, 15) * k), life: Double(r(0.6, 1.1)), r: r(3, 6.5) * k, grow: -1, turn: r(0, 3), spin: r(-2, 2), kind: .flake, color: main)) }
                     else { bits.append(Bit(p: CGPoint(x: at.x, y: feet.y + r(-2, 5) * k), v: .zero, life: 0.9, r: r(4, 8) * k, grow: -4, turn: 0, spin: 0, kind: .smoke, color: Self.c("EAF8FF", 0.55))) }
                 case .quake:
-                    if r(0, 1) < 0.35 { rock(CGPoint(x: at.x, y: feet.y + 3 * k), k, CGVector(dx: r(-60, 60) * k, dy: r(60, 150) * k), feet.y + r(-6, 4) * k, second) }
-                    else { bits.append(Bit(p: CGPoint(x: at.x, y: feet.y + r(0, 6) * k), v: CGVector(dx: r(-14, 14) * k, dy: r(5, 24) * k), life: 0.55, r: r(4, 8) * k, grow: 12, turn: 0, spin: 0, kind: .smoke, color: Self.c("CBB79C", 0.5))) }
+                    if r(0, 1) < 0.35 { rock(at, k, CGVector(dx: r(-60, 60) * k, dy: r(60, 150) * k), at.y + r(-6, 0) * k, second) }
+                    else { bits.append(Bit(p: at, v: CGVector(dx: r(-14, 14) * k, dy: r(5, 24) * k), life: 0.55, r: r(4, 8) * k, grow: 12, turn: 0, spin: 0, kind: .smoke, color: Self.c("CBB79C", 0.5))) }
                 case .shadow: smoke(at, k, main, second)
                 case .stars: bits.append(Bit(p: at, v: CGVector(dx: r(-18, 18) * k, dy: r(-18, 18) * k), life: Double(r(0.5, 1)), r: r(6, 13) * k, grow: -7, turn: r(-0.4, 0.4), spin: r(-1, 1), kind: .star, color: r(0, 1) < 0.65 ? main : second))
                 default: break
@@ -71,24 +101,44 @@ final class Powers {
             }
         }
         // Lightning: the path just run, redrawn with new kinks many times a second.
-        if clock - strandAt > 0.045 { strandAt = clock; strands = (0..<4).map { _ in (0..<64).map { _ in r(-1, 1) } } }
+        if power == .lightning, clock - strandAt > 0.045 { strandAt = clock; strands = (0..<4).map { _ in (0..<64).map { _ in r(-1, 1) } } }
 
-        // Tapping lets the power out.
-        if let cue, [.leftPaw, .rightPaw, .bothPaws].contains(cue) { burst(paw, k, main, second, big: cue == .bothPaws ? 1.5 : 1, floor: feet.y) }
-        if cue == .meow || cue == .fall { burst(body, k, main, second, big: 1.3, floor: feet.y) }
+        if contact {
+            pending = nil
+            let paw = point(f.paw(act))
+            burst(paw, k, main, second, big: act == .bothPaws ? 1.5 : 1, floor: feet.y)
+            if act == .bothPaws {
+                switch power {
+                case .lightning: arc(source, paw, 2 * k, 0.24, main, k)
+                case .fire: flame(source, k, main, second)
+                case .shadow: smoke(source, k, main, second)
+                case .stars:
+                    bits.append(Bit(p: source, v: CGVector(dx: 0, dy: 35 * k), life: 0.6, r: 12 * k, grow: -8, turn: 0, spin: 0, kind: .star, color: main))
+                case .ice:
+                    for left in [true, false] {
+                        bits.append(Bit(p: point(f.earTip(left)), v: CGVector(dx: 0, dy: 15 * k), life: 0.75, r: 6 * k, grow: -4, turn: 0, spin: 2, kind: .flake, color: main))
+                    }
+                default: break
+                }
+            }
+        }
+        if cue == .meow || cue == .fall {
+            burst(point(cue == .meow ? f.mouth : f.chest), k, main, second, big: 1.3, floor: feet.y)
+        }
 
-        // Standing still, a little of it leaks out now and then.
-        if act == .idle || act == .sit, clock > nextIdle {
-            nextIdle = clock + Double(r(0.35, 1.1)); let side: CGFloat = Bool.random() ? 1 : -1, at = CGPoint(x: body.x + side * r(16, 34) * k, y: body.y + r(-18, 26) * k)
+        if idle {
+            nextIdle = clock + Double(r(0.35, 1.1))
+            let side: CGFloat = Bool.random() ? 1 : -1, at = source
             switch power {
             case .lightning: arc(at, CGPoint(x: at.x + side * r(8, 20) * k, y: at.y + r(-20, 20) * k), 1 * k, 0.16, Bool.random() ? main : second, k)
             case .fire: flame(at, k * 0.7, main, second)
-            case .ice: bits.append(Bit(p: CGPoint(x: at.x, y: at.y + 26 * k), v: CGVector(dx: r(-6, 6) * k, dy: -22 * k), life: 1.6, r: 4 * k, grow: -1.5, turn: 0, spin: 1, kind: .flake, color: main))
+            case .ice: bits.append(Bit(p: point(f.earTip(side > 0)), v: CGVector(dx: r(-6, 6) * k, dy: -22 * k), life: 1.6, r: 4 * k, grow: -1.5, turn: 0, spin: 1, kind: .flake, color: main))
             case .shadow: smoke(CGPoint(x: at.x, y: feet.y + 6 * k), k * 0.8, main, second)
             case .stars: bits.append(Bit(p: at, v: CGVector(dx: 0, dy: 9 * k), life: 0.9, r: 9 * k, grow: -5, turn: 0, spin: 0.8, kind: .star, color: main))
             default: break
             }
         }
+        return f
     }
 
     private func flame(_ p: CGPoint, _ k: CGFloat, _ a: SIMD4<Float>, _ b: SIMD4<Float>) { bits.append(Bit(p: p, v: CGVector(dx: r(-14, 14) * k, dy: r(28, 85) * k), life: Double(r(0.3, 0.62)), r: r(9, 17) * k, grow: -20, turn: 0, spin: 0, kind: .flame, color: r(0, 1) < 0.6 ? a : b)) }
@@ -125,14 +175,14 @@ final class Powers {
         if kind == .lightning, trail.count > 2, strands.count == 4 {
             // Points along the path at even distances, so the kinks are the same size at every speed.
             var path: [(CGPoint, Double)] = [], carry: CGFloat = 0; let gap = 13 * k
-            for i in stride(from: trail.count - 1, to: 0, by: -1) where trail[i].on {
+            for i in stride(from: trail.count - 1, to: 0, by: -1) {
                 let a = trail[i].p, b = trail[i - 1].p, l = hypot(b.x - a.x, b.y - a.y); guard l > 0.01, l < 900 else { continue }
                 while carry <= l, path.count < 62 { let u = carry / l; path.append((CGPoint(x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u), clock - trail[i].t)); carry += gap }
                 carry -= l
             }
             if path.count > 1 {
-                for (n, high) in [CGFloat(50), 34, 20, 8].enumerated() {
-                    func at(_ i: Int) -> CGPoint { let j = strands[n][i], out = min(1, CGFloat(i) / 3); return CGPoint(x: path[i].0.x + strands[(n + 1) % 4][i] * 6 * k * out, y: path[i].0.y + (high + j * 11 * out) * k) }
+                for (n, high) in [CGFloat(18), 6, -6, -18].enumerated() {
+                    func at(_ i: Int) -> CGPoint { let j = strands[n][i], out = min(1, CGFloat(i) / 3); return CGPoint(x: path[i].0.x + strands[(n + 1) % 4][i] * 6 * k * out, y: path[i].0.y + (high + j * 11) * out * k) }
                     for i in 0..<(path.count - 1) {
                         let f = CGFloat(max(0, 1 - path[i].1 / 0.34)), g = CGFloat(max(0, 1 - path[i + 1].1 / 0.34)); guard f > 0.02 else { break }
                         var c = n % 2 == 0 ? main : second; c.w = Float(min(1, f * 1.6))
@@ -253,10 +303,15 @@ final class PowerLayer {
     private(set) var showing = false
     init() { win.contentView = view }
     var windowNumber: Int { win.windowNumber }
-    func step(_ dt: Double, _ s: Style, _ f: Follower, k: CGFloat, alpha: CGFloat) {
-        let a = f.anim, h = CGFloat(a.heading), paw = CGPoint(x: f.pos.x + cos(h) * 33 * k, y: f.pos.y + sin(h) * 33 * 0.42 * k)
-        powers.step(dt, s.animal == .picture ? .none : s.power, style: s, feet: f.pos, k: k, act: a.act, cue: f.cue, paw: paw, quiet: alpha < 0.5)
-        if powers.empty { if showing { showing = false; win.orderOut(nil) }; return }
+    var empty: Bool { powers.empty }
+    @discardableResult
+    func step(_ dt: Double, _ s: Style, _ f: PetController, k: CGFloat, quiet: Bool = false, frame: RigFrame? = nil) -> RigFrame? {
+        let result = powers.step(dt, style: s, feet: f.pos, k: k, anim: f.anim, cue: f.cue, quiet: quiet, frame: frame)
+        if powers.empty && showing { showing = false; win.orderOut(nil) }
+        return result
+    }
+    func present(_ s: Style, _ f: PetController, k: CGFloat, alpha: CGFloat) {
+        guard !empty else { return }
         guard let scr = NSScreen.screens.first(where: { $0.frame.contains(f.pos) }) ?? (showing ? nil : NSScreen.main) else { return }
         if win.frame != scr.frame { win.setFrame(scr.frame, display: false) }
         win.alphaValue = alpha; view.show(powers.sparks(s, k: k), scr.frame)

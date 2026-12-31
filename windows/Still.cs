@@ -12,12 +12,12 @@ static class Still
     public static readonly RectangleF Whole = new RectangleF(0, 0, 240, 220);
 
     // Bitmap output is only needed for export sheets and test snapshots.
-    public static void Snapshot(Surface to, Animator a, Style s, float scale, bool bones = false)
+    public static void Snapshot(Surface to, Animator a, Style s, float scale, bool bones = false, float ox = 0, float oy = 0)
     {
         var f = Build(a, s);
         bool pic = s.animal == Animal.picture;
-        if (pic) to.Clear(); else Renderer.Shared.Draw(f, to, scale);
-        if (pic || bones || Effects.Active(a)) Decorate(to, a, f, s, scale, 0, 0, bones);
+        if (pic) to.Clear(); else Renderer.Shared.Draw(f, to, scale, ox, oy);
+        if (pic || bones || Effects.Active(a)) Decorate(to, a, f, s, scale, ox, oy, bones);
     }
 
     internal static RigFrame Build(Animator a, Style s) =>

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Numerics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -34,6 +35,9 @@ sealed unsafe partial class Renderer
     [ThreadStatic] static long readbackBytes;
     public static long ReadbackBytes => readbackBytes;
     volatile int generation;
+    // C1 in cat.hlsl has three consecutive arrays. One upload per pet.
+    const int MaxPrims = 100;
+    static readonly int RigBytes = (sizeof(Prim) + 2 * sizeof(Vector4)) * MaxPrims;
     IntPtr dev, ctx, vs, ps, cbU, cbP, inkPS, yarnPS, blend;
     sealed class Target { public int w, h; public IntPtr tex, rtv, staging; public long used; }
     readonly List<Target> targets = new List<Target>(); long clock;
@@ -59,7 +63,7 @@ sealed unsafe partial class Renderer
         if (hr < 0) Ok(D3D11CreateDevice(IntPtr.Zero, 5, IntPtr.Zero, 0x20, IntPtr.Zero, 0, 7, out dev, out _, out ctx), "Starting Direct3D 11");
         vs = Shader("cat.hlsl", vertex: true);
         ps = Shader("cat.hlsl", vertex: false);
-        cbU = Buffer(sizeof(Uniforms)); cbP = Buffer(sizeof(Prim) * 100);
+        cbU = Buffer(sizeof(Uniforms)); cbP = Buffer(RigBytes);
     }
     // ID3D11Device::GetDeviceRemovedReason. Check only after a failed operation.
     bool DeviceLost() => dev == 0 || ((delegate* unmanaged[Stdcall]<IntPtr, int>)Fn(dev, 39))(dev) < 0;
@@ -147,28 +151,95 @@ sealed unsafe partial class Renderer
         return Readback(t, to);
     }
 
-    void PaintRig(RigFrame f, IntPtr rtv, int w, int h, float scale, float ox, float oy)
+    // Each tapered capsule fits inside the bounds of its two end discs.
+    // Store the four outward extents (-X, -Y, +X, +Y) to merge them together.
+    internal static Rectangle RigBounds(RigFrame f, int w, int h, float scale, float ox = 0, float oy = 0) =>
+        PrepareRig(f, w, h, scale, ox, oy, null, out _);
+
+    static Rectangle PrepareRig(RigFrame f, int w, int h, float scale, float ox, float oy, Prim* pr, out V4 shadow)
     {
-        var u = f.u; int n = Math.Min(100, f.prims.Count);
-        u.view.x = scale; u.view.y = h; u.view.z = n; u.headC.x -= ox; u.headC.y -= oy;
-        Prim* pr = stackalloc Prim[100];
-        for (int i = 0; i < n; i++)
+        static Vector4 Disc(float x, float y, float r) => new(r - x, r - y, r + x, r + y);
+        static Vector4 Merge(Vector4 a, Vector4 b, float k)
         {
-            var q = f.prims[i];
-            q.a.x -= ox; q.a.y -= oy; q.b.x -= ox; q.b.y -= oy; q.sh.x -= ox; q.sh.y -= oy; q.sh.z -= ox; q.sh.w -= oy; pr[i] = q;
+            // Mirror cat.hlsl's smooth minimum on the outward extents. A plain
+            // union would miss the bulges where two soft edges overlap.
+            var outer = Vector4.Max(a, b);
+            if (k < .01f) return outer;
+            var overlap = Vector4.Max(new Vector4(k) - Vector4.Abs(a - b), Vector4.Zero);
+            return outer + overlap * overlap * (.25f / k);
         }
+
+        shadow = new V4(1, 1, -1, -1);
+        if (f.prims.Count == 0) return Rectangle.Empty;
+        var body = new Vector4(float.NegativeInfinity);
+        var ground = body;
+        bool casts = f.u.p3.x > 0;
+        var prims = CollectionsMarshal.AsSpan(f.prims);
+        Vector4* boxes = (Vector4*)(pr + MaxPrims);
+        for (int i = 0; i < Math.Min(MaxPrims, prims.Length); i++)
+        {
+            var q = prims[i];
+            q.a.x -= ox; q.a.y -= oy; q.b.x -= ox; q.b.y -= oy;
+            q.sh.x -= ox; q.sh.y -= oy; q.sh.z -= ox; q.sh.w -= oy;
+            var shape = Vector4.Max(Disc(q.a.x, q.a.y, q.a.w), Disc(q.b.x, q.b.y, q.b.w));
+            if (pr != null)
+            {
+                pr[i] = q;
+                boxes[i] = shape;
+            }
+            body = Merge(body, shape, q.up.w);
+            if (!casts) continue;
+            var footprint = Vector4.Max(Disc(q.sh.x, q.sh.y * 2.1f, q.a.w * .85f),
+                Disc(q.sh.z, q.sh.w * 2.1f, q.b.w * .85f));
+            if (pr != null) boxes[i + MaxPrims] = footprint;
+            ground = Merge(ground, footprint, 6);
+        }
+
+        // Match the outline halo, antialiasing width and shadow falloff in cat.hlsl.
+        body += new Vector4(Math.Max(0, f.u.p1.y) + Math.Max(3.5f, .65f / scale));
+        if (casts)
+        {
+            ground = (ground + new Vector4(9)) / new Vector4(1, 2.1f, 1, 2.1f);
+            shadow = new V4(-ground.X - 1, -ground.Y - 1, ground.Z + 1, ground.W + 1);
+            body = Vector4.Max(body, ground);
+        }
+        // Give subpixel samples one extra pixel and keep complete fwidth quads.
+        static int Low(float v, int limit) => Math.Clamp((int)MathF.Floor(v - 1) & ~1, 0, limit);
+        static int High(float v, int limit) => Math.Clamp(((int)MathF.Ceiling(v + 1) + 1) & ~1, 0, limit);
+        var pixels = body * scale;
+        int left = Low(-pixels.X, w), top = Low(h - pixels.W, h);
+        int right = High(pixels.Z, w), bottom = High(h + pixels.Y, h);
+        return left < right && top < bottom ? Rectangle.FromLTRB(left, top, right, bottom) : Rectangle.Empty;
+    }
+
+    void PaintRig(RigFrame f, IntPtr rtv, int w, int h, float scale, float ox, float oy, bool trail = false)
+    {
+        var u = f.u;
+        byte* data = stackalloc byte[RigBytes];
+        var bounds = PrepareRig(f, w, h, scale, ox, oy, (Prim*)data, out u.shadow);
+        // The particle pass has already cleared and painted the background.
+        if (!trail && (bounds.Width != w || bounds.Height != h))
+        {
+            V4 clear = default;
+            ((delegate* unmanaged[Stdcall]<IntPtr, IntPtr, V4*, void>)Fn(ctx, 50))(ctx, rtv, &clear);
+        }
+        if (bounds.IsEmpty) return;
+        u.view.x = scale; u.view.y = h; u.view.z = Math.Min(MaxPrims, f.prims.Count);
+        u.headC.x -= ox; u.headC.y -= oy;
         var update = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, uint, IntPtr, void*, uint, uint, void>)Fn(ctx, 48);
-        update(ctx, cbU, 0, IntPtr.Zero, &u, 0, 0); update(ctx, cbP, 0, IntPtr.Zero, pr, 0, 0);
+        update(ctx, cbU, 0, IntPtr.Zero, &u, 0, 0); update(ctx, cbP, 0, IntPtr.Zero, data, 0, 0);
         IntPtr* cbs = stackalloc IntPtr[2]; cbs[0] = cbU; cbs[1] = cbP;
-        BeginQuad(rtv, w, h);
+        BeginQuad(rtv, bounds);
         ((delegate* unmanaged[Stdcall]<IntPtr, IntPtr, IntPtr, uint, void>)Fn(ctx, 9))(ctx, ps, IntPtr.Zero, 0);
         ((delegate* unmanaged[Stdcall]<IntPtr, uint, uint, IntPtr*, void>)Fn(ctx, 16))(ctx, 0, 2, cbs);
         ((delegate* unmanaged[Stdcall]<IntPtr, uint, uint, void>)Fn(ctx, 13))(ctx, 3, 0);
     }
 
-    void BeginQuad(IntPtr rtv, int w, int h)
+    void BeginQuad(IntPtr rtv, int w, int h) => BeginQuad(rtv, new Rectangle(0, 0, w, h));
+
+    void BeginQuad(IntPtr rtv, Rectangle bounds)
     {
-        var v = new Viewport { w = w, h = h, max = 1 };
+        var v = new Viewport { x = bounds.X, y = bounds.Y, w = bounds.Width, h = bounds.Height, max = 1 };
         ((delegate* unmanaged[Stdcall]<IntPtr, uint, IntPtr*, IntPtr, void>)Fn(ctx, 33))(ctx, 1, &rtv, IntPtr.Zero);
         ((delegate* unmanaged[Stdcall]<IntPtr, uint, Viewport*, void>)Fn(ctx, 44))(ctx, 1, &v);
         ((delegate* unmanaged[Stdcall]<IntPtr, int, void>)Fn(ctx, 24))(ctx, 4);

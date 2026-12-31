@@ -50,12 +50,15 @@ func overlayWindow(_ size: CGSize, level: Int) -> NSWindow {
 }
 
 final class Overlay: NSObject {
-    let follower = Follower()
+    private(set) var pet: PetController = Follower()
+    private var tracker: WindowTracker?
+    private var clock = FrameClock()
     private let cat = CatView(frame: .zero)
     private let win = overlayWindow(CGSize(width: 100, height: 100), level: 2001)
     private let dotWin = overlayWindow(CGSize(width: 96, height: 96), level: 2002)
     private let dot = CALayer(), glyph = CALayer()
     private var link: CADisplayLink?, before: CFTimeInterval = 0, slow: Double = 0, tick = 0
+    private var betweenDisplays = false
     private var counts: [UInt32] = [0, 0, 0], keys: UInt32 = 0, typingHidden = false, fade: CGFloat = 1
     private var scroll: CGFloat = 0, monitors: [Any] = [], volume: Float?, volumeEvent: Float?, busyUntil: CFTimeInterval = 0, menuOpen = false, observers: [NSObjectProtocol] = []
     private var arrowSig = "", glyphSig = ""
@@ -69,6 +72,7 @@ final class Overlay: NSObject {
     override init() {
         super.init()
         win.contentView = cat
+        cat.trace = FrameTrace()
         let v = NSView(); v.wantsLayer = true; dotWin.contentView = v
         dot.bounds = CGRect(x: 0, y: 0, width: 9, height: 9); dot.cornerRadius = 4.5; dot.position = CGPoint(x: 48, y: 48)
         dot.borderWidth = 1.5; dot.borderColor = NSColor.white.cgColor; dot.backgroundColor = NSColor(white: 0.25, alpha: 0.95).cgColor
@@ -78,29 +82,91 @@ final class Overlay: NSObject {
 
     func start() {
         guard !running else { return }
-        running = true; before = 0
+        running = true
+        model.stats.reset()
+        before = 0
+        scriptT = 0
+        switchController(previous: nil)
+        win.orderFrontRegardless()
+        NotificationCenter.default.addObserver(self, selector: #selector(displaysChanged(_:)),
+                                               name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        makeLink()
+    }
+    func stop() {
+        guard running else { return }
+        running = false
+        NotificationCenter.default.removeObserver(self, name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        link?.invalidate()
+        link = nil
+        disconnectInput()
+        win.orderOut(nil)
+        yarn.remove()
+    }
+
+    private var autonomous: Bool { script == nil && model.mode == .autonomous }
+
+    /// Both controllers use AppKit points, so display scale changes need no
+    /// conversion. Keep the overlay and yarn alive across a live mode switch.
+    private func switchController(previous: PetController?) {
+        disconnectInput()
+        typingHidden = false
+        fade = 1
+        slow = 1
+        tick = 0
+        clock = FrameClock()
+        if autonomous {
+            let area = NSScreen.main?.visibleFrame ?? .zero
+            let start = previous?.pos ?? CGPoint(x: area.midX, y: area.minY + 48)
+            pet = AutonomousController(start: start)
+            tracker = WindowTracker()
+        } else {
+            let pointer = Follower(), p = NSEvent.mouseLocation
+            pointer.jump(to: previous?.pos ?? CGPoint(x: p.x + 60, y: p.y + 30))
+            pet = pointer
+            if script == nil { listen() }
+        }
+        if let previous { pet.anim.heading = previous.anim.heading }
+    }
+
+    private func disconnectInput() {
+        tracker = nil
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors.removeAll()
+        observers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
+        observers.removeAll()
+        dotWin.orderOut(nil)
+        SystemPointer.show()
+        power.hide()
+    }
+
+    private func listen() {
+        scroll = 0
+        volumeEvent = nil
+        busyUntil = 0
+        menuOpen = false
         counts = readCounts(); keys = CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)
         volume = SystemVolume.read(); arrowSig = Self.signature(NSCursor.arrow)
-        follower.jump(to: CGPoint(x: NSEvent.mouseLocation.x + 60, y: NSEvent.mouseLocation.y + 30))
-        win.orderFrontRegardless(); dotWin.orderFrontRegardless()
         let onScroll: (NSEvent) -> Void = { [weak self] e in self?.scroll += e.scrollingDeltaY == 0 ? e.scrollingDeltaX : e.scrollingDeltaY }
         if let g = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel, handler: onScroll) { monitors.append(g) }
         if let l = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel, handler: { onScroll($0); return $0 }) { monitors.append(l) }
         let nc = NSWorkspace.shared.notificationCenter
         observers = [nc.addObserver(forName: NSWorkspace.willLaunchApplicationNotification, object: nil, queue: .main) { [weak self] _ in self?.busyUntil = CACurrentMediaTime() + 12 },
                      nc.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] _ in self?.busyUntil = min(self?.busyUntil ?? 0, CACurrentMediaTime() + 0.8) }]
-        makeLink()
     }
-    func stop() {
-        guard running else { return }
-        running = false; link?.invalidate(); link = nil
-        monitors.forEach(NSEvent.removeMonitor); monitors = []
-        observers.forEach(NSWorkspace.shared.notificationCenter.removeObserver); observers = []
-        win.orderOut(nil); dotWin.orderOut(nil); power.hide(); yarn.remove(); SystemPointer.show()
+    @objc private func displaysChanged(_ notification: Notification) {
+        if running { makeLink() }
     }
+
     private func makeLink() {
         link?.invalidate()
-        link = win.displayLink(target: self, selector: #selector(frame(_:)))
+        // A window display link stops firing completely while the pet crosses
+        // a gap in a multi-monitor layout. Keep the simulation alive there.
+        betweenDisplays = win.screen == nil
+        if betweenDisplays {
+            link = NSScreen.screens.first?.displayLink(target: self, selector: #selector(frame(_:)))
+        } else {
+            link = win.displayLink(target: self, selector: #selector(frame(_:)))
+        }
         link?.add(to: .main, forMode: .common)       // .common keeps the cat alive while menus are open
     }
 
@@ -116,7 +182,9 @@ final class Overlay: NSObject {
         m.leftClicks = Int(c[0] &- counts[0]); m.rightClicks = Int(c[1] &- counts[1]); m.otherClicks = Int(c[2] &- counts[2]); counts = c
         m.scroll = scroll; scroll = 0; m.volume = volumeEvent; volumeEvent = nil
         m.busy = CACurrentMediaTime() < busyUntil; m.small = menuOpen
-        m.typed = CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown) != keys
+        let count = CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)
+        m.typed = count != keys
+        keys = count
         return m
     }
 
@@ -143,47 +211,115 @@ final class Overlay: NSObject {
         }
     }
 
-    @objc private func frame(_ l: CADisplayLink) {
-        let now = l.timestamp, dt = before == 0 ? 1 / 60.0 : min(0.05, now - before); before = now
-        tick += 1; slow += dt
-        if slow > 0.2 { slow = 0; if script == nil { slowPoll() } }
-        var m: MouseSample
-        if let s = script { scriptT += dt; guard let x = s(scriptT) else { NSApp.terminate(nil); return }; m = x } else { m = sample() }
+    private func stepPointer(_ f: Follower, _ dt: Double) {
+        let m: MouseSample
+        if let script {
+            scriptT += dt
+            guard let input = script(scriptT) else { NSApp.terminate(nil); return }
+            m = input
+        } else {
+            if slow > 0.2 { slow = 0; slowPoll() }
+            m = sample()
+        }
+        f.step(dt, m)
+        if m.typed && model.hideTyping && script == nil && f.idle > 0.3 { typingHidden = true }
+        if !model.hideTyping || f.idle < 0.05 || (f.calm > 30 && f.anim.act == .play) { typingHidden = false }
+        if model.hidePointer && script == nil {
+            if tick % 6 == 0 { SystemPointer.hide() }
+        } else { SystemPointer.show() }
+        // Keep the cursor glyph responsive even when drawing a sleeping pet at 5 FPS.
+        if model.showDot && model.hidePointer && !typingHidden && script == nil {
+            let origin = CGPoint(x: m.p.x - 48, y: m.p.y - 48)
+            if dotWin.frame.origin != origin { dotWin.setFrameOrigin(origin) }
+            if !dotWin.isVisible { dotWin.orderFrontRegardless() }
+        } else if dotWin.isVisible { dotWin.orderOut(nil) }
+        yarn.step(dt, pointer: m.p, held: m.left)
+    }
 
-        if model.hidePointer, script == nil { if tick % 6 == 0 { SystemPointer.hide() } } else { SystemPointer.show() }
-        let k = CGFloat(model.size) / 100
-        follower.size = k; follower.allowSleep = model.naps; follower.toy = model.toy
-        let wasP = follower.pos
-        follower.step(dt, m)
-        if script == nil, let c = follower.cue { model.sound(c) }
+    private func stepAutonomous(_ free: AutonomousController, _ dt: Double, _ style: Style) {
+        let screens = NSScreen.screens
+        func screen(at p: CGPoint) -> NSScreen? {
+            screens.first { $0.frame.contains(p) } ?? screens.min { a, b in
+                hypot(a.frame.midX - p.x, a.frame.midY - p.y) < hypot(b.frame.midX - p.x, b.frame.midY - p.y)
+            }
+        }
 
-        // Step aside while typing, like the normal pointer does.
-        let kc = CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)
-        if kc != keys { keys = kc; if model.hideTyping, script == nil, follower.idle > 0.3 { typingHidden = true } }
-        if follower.idle < 0.05 || follower.calm > 30 && follower.anim.act == .play { typingHidden = false }      // the typing is long over: come back and play
+        let held = NSEvent.pressedMouseButtons & 1 != 0
+        let sample = tracker?.sample(held: held && !yarn.grabbed && free.anim.strategy.canBrace)
+        guard let home = screen(at: free.pos) else { return }
+        var target: CGRect?
+        if let w = sample?.frame, let other = screen(at: CGPoint(x: w.midX, y: w.midY)), other !== home {
+            target = other.visibleFrame
+        }
+        free.outlineWidth = CGFloat(style.outlineWidth)
+        free.step(dt, sample, home.visibleFrame, targetScreen: target)
+        yarn.step(dt, pointer: nil, held: held)
+    }
+
+    private func place(_ k: CGFloat) {
+        let size = CGSize(width: CGFloat(canvasW) * k, height: CGFloat(canvasH) * k)
+        let feet = CGPoint(x: CGFloat(originU.x) * k, y: CGFloat(originU.y) * k)
+        let origin = CGPoint(x: pet.pos.x - feet.x, y: pet.pos.y - feet.y)
+        if win.frame.size != size { win.setFrame(CGRect(origin: origin, size: size), display: false) }
+        else if win.frame.origin != origin { win.setFrameOrigin(origin) }
+        if betweenDisplays != (win.screen == nil) { makeLink() }
+
+        // Shrink over menus about the feet. Keep the Metal drawable at the
+        // same resolution throughout the transition, including sticker and FX layers.
+        if let layer = cat.layer {
+            let r = pet.shrink < 0.995 ? pet.shrink : 1
+            let dx = (feet.x - layer.anchorPoint.x * size.width) * (1 - r)
+            let dy = (feet.y - layer.anchorPoint.y * size.height) * (1 - r)
+            let t = CATransform3DMakeAffineTransform(CGAffineTransform(a: r, b: 0, c: 0, d: r, tx: dx, ty: dy))
+            if !CATransform3DEqualToTransform(layer.sublayerTransform, t) {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.sublayerTransform = t
+                CATransaction.commit()
+            }
+        }
+    }
+
+    @objc private func frame(_ link: CADisplayLink) {
+        let now = link.timestamp, dt = before == 0 ? 1 / 60.0 : max(0.001, min(0.05, now - before))
+        before = now
+        if autonomous != (pet is AutonomousController) { switchController(previous: pet) }
+        slow += dt
+
+        let style = model.current, k = CGFloat(model.size) / 100, was = pet.pos
+        pet.size = k
+        pet.allowSleep = model.naps
+        pet.toy = model.toy
+        pet.anim.species = style.animal
+        if let f = pet as? Follower { stepPointer(f, dt) }
+        else if let free = pet as? AutonomousController { stepAutonomous(free, dt, style) }
+        tick += 1
+        if script == nil, let cue = pet.cue { model.sound(cue) }
+
         fade += ((typingHidden ? 0 : 1) - fade) * CGFloat(1 - exp(-10 * dt))
-        win.alphaValue = fade * CGFloat(model.opacity)
+        let alpha = fade * CGFloat(model.opacity), zoom = k * pet.shrink
+        if win.alphaValue != alpha { win.alphaValue = alpha }
+        let frame = power.step(dt, style, pet, k: zoom, quiet: alpha < 0.5)
+        let quiet = pet.idle > 1.5 && hypot(pet.pos.x - was.x, pet.pos.y - was.y) < 0.05 && !yarn.moving && power.empty
+        let hidden = fade <= 0.01 && script == nil
+        let fps = hidden ? 0 : FrameClock.rate(pet.anim, quiet: quiet, fading: fade < 0.99 || typingHidden, limit: model.desktopFps)
+        if script != nil || clock.due(now, fps) {
+            let start = CACurrentMediaTime()
+            place(k)
+            let drawn = cat.render(pet.anim, style, frame: frame)
+            power.present(style, pet, k: zoom, alpha: alpha)
+            if drawn || !power.empty { model.stats.record(start) }
+        }
+        model.stats.update(now)
 
-        let q = k * follower.shrink
-        let sz = CGSize(width: CGFloat(canvasW) * k, height: CGFloat(canvasH) * k)
-        let o = CGPoint(x: follower.pos.x - CGFloat(originU.x) * k, y: follower.pos.y - CGFloat(originU.y) * k)
-        if q < k * 0.995 {     // smaller over menus: shrink the whole canvas around the feet
-            let r = follower.shrink
-            win.setFrame(CGRect(x: follower.pos.x - CGFloat(originU.x) * q, y: follower.pos.y - CGFloat(originU.y) * q, width: sz.width * r, height: sz.height * r), display: false)
-        } else if win.frame.size != sz { win.setFrame(CGRect(origin: o, size: sz), display: false) }
-        else if o != win.frame.origin { win.setFrameOrigin(o) }
-        cat.render(follower.anim, model.current)
-        power.step(dt, model.current, follower, k: q, alpha: win.alphaValue)
-
-        let showDot = model.showDot && model.hidePointer && !typingHidden
-        dotWin.alphaValue = showDot ? 1 : 0
-        dotWin.setFrameOrigin(CGPoint(x: m.p.x - 48, y: m.p.y - 48))
-        yarn.step(dt, pointer: m.p, held: m.left, catDrag: false)
-
-        // Napping costs next to nothing: drop the frame rate when little is happening.
-        let quiet = follower.idle > 1.5 && hypot(follower.pos.x - wasP.x, follower.pos.y - wasP.y) < 0.05 && !yarn.moving && !power.showing && follower.anim.act != .play
-        let want: Float = follower.anim.act == .sleep && follower.idle > 45 ? 15 : (quiet ? 30 : 60)
-        if l.preferredFrameRateRange.preferred != want { l.preferredFrameRateRange = CAFrameRateRange(minimum: min(15, want), maximum: want == 60 ? 120 : want, preferred: want) }
+        // Even when drawing at 5 FPS, sample input and advance the springs
+        // at least 30 times per second. Active input follows the display.
+        guard self.link === link else { return }
+        let maximum = Float(max(30, win.screen?.maximumFramesPerSecond ?? 60))
+        let preferred: Float = fps < 30 ? 30 : maximum
+        if link.preferredFrameRateRange.preferred != preferred || link.preferredFrameRateRange.maximum != maximum {
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: maximum, preferred: preferred)
+        }
     }
 
     var windowNumber: Int { win.windowNumber }
@@ -192,7 +328,8 @@ final class Overlay: NSObject {
 /// A ball of yarn that lives on the screen. Drag it, throw it, or let the cat bump into it.
 final class Yarn: NSObject {
     private var win: NSWindow?, view: YarnView?
-    private var c = CGPoint.zero, v = CGVector.zero, spin: CGFloat = 0, grabbed = false, lastP = CGPoint.zero
+    private var c = CGPoint.zero, v = CGVector.zero, spin: CGFloat = 0, lastP = CGPoint.zero
+    private(set) var grabbed = false
     private let r: CGFloat = 17
     var moving: Bool { win != nil && (grabbed || hypot(v.dx, v.dy) > 3) }
     var present: Bool { win != nil }
@@ -203,16 +340,20 @@ final class Yarn: NSObject {
             let y = YarnView(frame: CGRect(x: 0, y: 0, width: 64, height: 64)); y.owner = self
             w.contentView = y; win = w; view = y
         }
-        c = CGPoint(x: p.x, y: p.y); v = CGVector(dx: .random(in: 380...620) * (Bool.random() ? 1 : -1), dy: .random(in: -300...300))
+        lastP = p
+        c = p; v = CGVector(dx: .random(in: 380...620) * (Bool.random() ? 1 : -1), dy: .random(in: -300...300))
         win?.orderFrontRegardless(); place()
     }
-    func remove() { win?.orderOut(nil); win = nil; view = nil }
+    func remove() { win?.orderOut(nil); win = nil; view = nil; grabbed = false }
     func recolor() { view?.needsDisplay = true }
-    func grab() { grabbed = true; v = .zero }
+    func grab() { grabbed = true; v = .zero; lastP = NSEvent.mouseLocation }
     private func place() { win?.setFrameOrigin(CGPoint(x: c.x - 32, y: c.y - 32)) }
 
-    func step(_ dt: Double, pointer p: CGPoint, held: Bool, catDrag: Bool) {
+    func step(_ dt: Double, pointer: CGPoint?, held: Bool) {
         guard win != nil else { return }
+        // In autonomous mode a direct grab still works, but passing the
+        // cursor over the ball leaves it alone.
+        let p = pointer ?? (grabbed ? NSEvent.mouseLocation : c)
         let d = CGFloat(dt), pv = CGVector(dx: (p.x - lastP.x) / d, dy: (p.y - lastP.y) / d); lastP = p
         if grabbed {
             if held {
@@ -221,7 +362,7 @@ final class Yarn: NSObject {
             } else { grabbed = false; let s = hypot(v.dx, v.dy); if s > 1600 { v.dx *= 1600 / s; v.dy *= 1600 / s } }
         } else {
             let ox = c.x - p.x, oy = c.y - p.y, dd = hypot(ox, oy), sp = hypot(pv.dx, pv.dy)
-            if !held, dd < r + 4, sp > 420 { let n = max(dd, 1), push = min(700, sp * 0.45); v = CGVector(dx: ox / n * push * 0.4 + pv.dx / sp * push, dy: oy / n * push * 0.4 + pv.dy / sp * push) }
+            if pointer != nil, !held, dd < r + 4, sp > 420 { let n = max(dd, 1), push = min(700, sp * 0.45); v = CGVector(dx: ox / n * push * 0.4 + pv.dx / sp * push, dy: oy / n * push * 0.4 + pv.dy / sp * push) }
             c.x += v.dx * d; c.y += v.dy * d; spin -= v.dx * d / r
             let f = CGFloat(exp(-1.5 * dt)); v.dx *= f; v.dy *= f
             if hypot(v.dx, v.dy) < 3 { v = .zero }

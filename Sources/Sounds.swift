@@ -17,20 +17,32 @@ final class Sounds {
 
     private let queue = DispatchQueue(label: "sounds", qos: .userInteractive)   // waking the speakers must never stall the cat
     private var players: [String: [AVAudioPlayer]] = [:]
+    private var session = UUID()
+    private let lock = NSLock()
 
     func play(_ a: Act, _ animal: Animal, volume: Double) {
         guard let n = Self.name(a, animal) else { return }
-        queue.async { _ = self.start(n, Float(volume)) }
+        let token = lock.withLock { session }
+        queue.async { _ = self.start(n, Float(volume), token: token) }
+    }
+    func stop() {
+        lock.withLock { session = UUID() }
+        queue.async {
+            for group in self.players.values {
+                for p in group where p.isPlaying { p.stop(); p.currentTime = 0 }
+            }
+        }
     }
     /// For the tests: loads and plays every sound silently, and returns the ones that failed.
     func broken() -> [String] { queue.sync { Self.names.filter { !start($0, 0) } } }
 
-    private func start(_ n: String, _ volume: Float) -> Bool {
+    private func start(_ n: String, _ volume: Float, token: UUID? = nil) -> Bool {
         if players[n] == nil {
             guard let u = Bundle.main.url(forResource: n, withExtension: "wav", subdirectory: "Sounds") else { return false }
             players[n] = (0..<(n.hasPrefix("tap") ? 4 : 1)).compactMap { _ in try? AVAudioPlayer(contentsOf: u) }
         }
         guard let l = players[n], let p = l.first(where: { !$0.isPlaying }) ?? l.first else { return false }
+        if let token, lock.withLock({ token != session }) { return false }
         if p.isPlaying { if l.count == 1, p.currentTime < 0.45 { return true }; p.currentTime = 0 }   // holding a volume key must not stutter
         p.volume = volume
         return p.play()

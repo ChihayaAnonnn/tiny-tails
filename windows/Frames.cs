@@ -12,7 +12,7 @@ sealed class FrameClock
     public const int DefaultDesktop = 60;
     public const int FollowDisplay = 0;
 
-    public static int Rate(Follower f, bool quiet, bool fading, int limit)
+    public static int Rate(PetController f, bool quiet, bool fading, int limit)
     {
         if (fading || !quiet || f.anim.toyShow > 0.02f) return limit;
         if (f.anim.act == Act.sleep && f.anim.t > 2) return 5;
@@ -52,7 +52,8 @@ sealed class FrameClock
         int ms = (int)Math.Ceiling((wake - elapsed) * 1000);
         if (ms <= 0) return;
         if (rate >= 30 || away) System.Threading.Thread.Sleep(ms);
-        else Native.MsgWaitForMultipleObjectsEx(0, IntPtr.Zero, (uint)ms, 0x0400, 4); // QS_RAWINPUT, MWMO_INPUTAVAILABLE
+        // Wake a resting pet for window events as well as raw pointer input.
+        else Native.MsgWaitForMultipleObjectsEx(0, IntPtr.Zero, (uint)ms, 0x04FF, 4); // QS_ALLINPUT, MWMO_INPUTAVAILABLE
     }
 }
 
