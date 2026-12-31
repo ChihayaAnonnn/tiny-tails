@@ -2,52 +2,36 @@
 
 **简体中文** · [English](README.en.md)
 
-挑一只桌面小伙伴陪着你的鼠标。可以是小猫、狐狸，也可以是一只跟着鼠标越跳越快的兔子。
+在 Windows 或 macOS 上养一只桌宠。它可以跟着鼠标跑，也可以自己散步、打盹，在你拖动窗口时跑来帮忙。
 
-TinyTails 基于 [brocketdesign 的 Cat Cursor](https://github.com/brocketdesign/cat-cursor) 开发。Windows 版新增了兔子专属骨骼和跳跃动作，支持自适应渲染，并迁移到了 .NET 10。想体验这些改动，请按[Windows 构建说明](#在-windows-上构建)编译 TinyTails。
+![Studio 推拉窗口演示，橘猫在侧面推拉，兔子趴在上沿，狐狸用前爪挂在下沿](docs/window-help.gif)
 
-![小动物们边跑边说话](docs/demo.gif)
+**新版预览** · [获取演示版源码](https://github.com/ChihayaAnonnn/tiny-tails/tree/f55a5e8056296c048b4190cd8ef216f7b2288825) · [在 Windows 上运行](#在-windows-上构建) · [在 Mac 上运行](#在-mac-上构建) · [更多角色动图](docs/demo.gif)
 
-## 下载原版 Cat Cursor
+## 两种模式
 
-**[下载 Mac 版](https://github.com/brocketdesign/cat-cursor/releases/latest/download/Cat-Cursor.zip)** · 需要 macOS 14 或更高版本，支持 Apple 芯片和 Intel 处理器
+可以在 Studio、Windows 系统托盘或 Mac 菜单栏切换模式。TinyTails 会记住你的选择。
 
-**[下载 Windows 版](https://github.com/brocketdesign/cat-cursor/releases/latest/download/Cat-Cursor-Windows.zip)** · 支持 Windows 10 和 11，Windows 版推出不久，测试相对较少
+- **指针模式**是默认模式。宠物跟着鼠标跑，点击、拖拽和滚动时都有不同的反应。
+- **自主模式**让宠物自己走动、玩耍和休息，系统指针保持原样。按住窗口标题栏来回拖动，看看它怎么从推变成拉。窗口始终由你控制。
 
-[观看演示视频](https://github.com/brocketdesign/cat-cursor/releases/latest/download/cat-cursor-square.mp4)
+猫、狐狸、狗、兔子和熊各有自己的步态，6 位超级英雄也会来帮忙。图片贴纸只会漫游。
 
-## 在 Mac 上安装
+想看看不同角度的动作？切到自主模式，打开 **设置 → 预览推拉窗口**，试试 **侧面**、**上方** 和 **下方**。
 
-1. 下载并打开 ZIP 压缩包，将 **Cat Cursor** 拖到「应用程序」文件夹。
-2. 打开 **Cat Cursor**。由于应用尚未在 Apple 注册（注册需要付费开发者账号），macOS 会在首次打开时阻止它运行。
-3. 打开 **系统设置 → 隐私与安全性**，向下滚动，点击 **仍要打开**。这一步只需操作一次。
-
-## 在 Windows 上安装
-
-1. 下载 ZIP 压缩包，右键点击它，选择 **全部解压缩**。
-2. 打开 **Cat Cursor.exe**。由于应用没有数字签名（签名需要付费证书），Windows 可能会弹出蓝色警告窗口。确认文件来源可信后，点击 **更多信息 → 仍要运行**。
-
-如果使用 TinyTails 的框架依赖版本，请先安装 [Windows x64 版 .NET 10 桌面运行时](https://dotnet.microsoft.com/download/dotnet/10.0)。
-
-小猫图标会出现在任务栏时钟旁边。按 **Ctrl + Alt + Shift + C** 可以开启或关闭小猫。要移除应用，先从图标菜单中退出，再删除应用文件。
-
-## 如何关闭小猫
-
-应用不会请求任何权限，也不会联网。在 Mac 上，按 **Control + Option + Command + C** 或使用菜单栏图标即可关闭小猫。退出应用后，鼠标指针会恢复成普通箭头。
+在 **设置** 里可以分别调整桌宠和 Studio 预览的帧率上限。Windows 版还优化了 GPU 绘制，在相同帧率下减少了显卡开销。
 
 ## 小动物会做什么
 
-![小动物对各种操作的反应](docs/reactions.png)
+![指针模式下，小猫跟随鼠标、伸爪点击、翻滚和打盹](docs/reactions.png)
 
-点击鼠标、滚动滚轮时会响起轻柔的音效，小动物打呼噜或晕乎乎地摔倒时也有配音。每种动物还有自己的叫声。你可以在应用图标的菜单中开关音效，也可以在 **光标** 选项卡中调节音量。
+在 **设置** 里打开音效，就能听到点击声、呼噜声和每种动物的叫声。还可以从托盘或菜单栏扔出一个毛线球。
 
-同一个菜单里还有个毛线球，你可以把它扔到屏幕上，让小猫去追。
+### 玩具
 
-## 玩具
+![小猫拨弄毛线球、追发条老鼠、扑打羽毛、抱着毛绒小鱼](docs/toys.png)
 
-![小猫拨弄毛线球、跟踪发条老鼠、扑打羽毛、抱着毛绒小鱼](docs/toys.png)
-
-鼠标静止几秒后，小猫就会自己玩起来。你可以在 **光标** 选项卡中为它挑选毛线球、发条老鼠、羽毛或毛绒小鱼，也可以选 **随机** 或 **不玩**。
+鼠标静止一会儿，或是自主散步结束后，宠物可能会自己玩起来。可以在 **设置** 里挑一种玩具，也可以选 **随机** 或 **不玩**。
 
 ## 12 个角色
 
@@ -57,31 +41,74 @@ TinyTails 基于 [brocketdesign 的 Cat Cursor](https://github.com/brocketdesign
 
 ![Voltpaw、Emberfox、Frostbun、Bouldor、Duskclaw 和 Novahound](docs/heroes.png)
 
-快速移动鼠标或点击，就能看到它们分别召唤闪电、火焰、冰霜、地震、暗影烟雾和星光。你可以在 **样式** 一栏的末尾找到这 6 位英雄，也可以给自己的角色披上披风、穿上英雄服，或赋予它一项超能力。
+在指针模式下按鼠标中键，或在 Studio 里选 **双爪**，就能触发英雄的专属招式。打开 **显示骨骼**，还可以看看四肢、耳朵、尾巴和披风怎么一起动。
 
-在 Windows 上，按鼠标中键或在 Studio 里选择 **双爪**，就能触发当前超能力的专属动作。打开 **显示骨骼** 可以观察四肢、耳尖、尾巴和披风的运动。
-
-[看看它们如何施展超能力](https://www.youtube.com/shorts/15-0VEQwVsY)
-
-## 选择语言
-
-![语言选择器，每种语言都有自己的喵喵声](docs/languages.png)
-
-应用支持英语、简体中文、法语、日语和西班牙语，默认跟随系统语言。点击窗口顶部的对话气泡即可切换语言。
-
-找不到你想用的语言？点击对话气泡，选择 **创建语言…**，就能得到一个待翻译的小文本文件。翻译完成后，选择 **添加语言…** 即可立即使用。想把译文分享给大家，可以参考[翻译指南](Languages/README.md)。
+[观看超能力演示](https://www.youtube.com/shorts/15-0VEQwVsY)
 
 ## 定制自己的角色
 
-你可以调整配色、花纹、眼睛、耳朵、尾巴和配饰，也可以用任意表情符号或自己的图片，或者点击 **随机生成** 试试手气。应用图标也会跟着角色一起变。
+在 Studio 里调整配色、花纹、五官、体型和配饰，给宠物加上披风或超能力。也可以导入自己的图片、使用表情符号，或点击 **随机生成** 试试手气。
 
-设置界面有两种外观，分别是红色的 **毛线** 和金色的 **猫咪部件**。在窗口顶部即可切换。
+窗口顶部可以切换红色的 **毛线** 和金色的 **猫咪部件** 两种[界面外观](docs/make-your-own.png)。
 
-![设置界面的两种外观](docs/make-your-own.png)
+## 选择语言
+
+应用默认跟随系统语言，支持简体中文、英语、法语、日语和西班牙语。点击窗口顶部的[语言选择器](docs/languages.png)即可切换。
+
+想添加一种语言？选择 **创建语言…**，翻译生成的文本文件，再用 **添加语言…** 导入。欢迎参考[翻译指南](Languages/README.md)分享译文。
+
+## 开关桌宠
+
+| 平台 | 快捷键 |
+| --- | --- |
+| Windows | `Ctrl + Alt + Shift + C` |
+| macOS | `Control + Option + Command + C` |
+
+也可以从系统托盘或菜单栏开关桌宠。退出应用后，系统指针会恢复原样。
 
 ## 自行构建
 
-在 Mac 上运行 `./build.sh`，脚本会构建应用、打包成 ZIP 文件，并将应用安装到 `~/Applications`。只需安装 Xcode 命令行工具。
+要体验动图中的自主模式和窗口互动，请先[下载预览版源码](https://github.com/ChihayaAnonnn/tiny-tails/archive/f55a5e8056296c048b4190cd8ef216f7b2288825.zip)并解压，或用 `git switch feature/macos-windows-parity` 切换到开发分支。在源码根目录运行对应平台的命令。
+
+首次启动时，TinyTails 会导入已有的 Cat Cursor 设置、自定义样式、图片和语言，保留原文件。
+
+### 在 Windows 上构建
+
+安装 .NET 10 SDK 后运行以下命令。
+
+```powershell
+dotnet run --project windows -c Release
+```
+
+<details>
+<summary>构建单文件程序和查看开发文档</summary>
+
+先运行 `dotnet build windows -c Release`，再生成图标并打包。
+
+```powershell
+Start-Process 'windows/bin/Release/net10.0-windows/TinyTails.exe' -ArgumentList '--icon', 'windows/cat.ico' -Wait
+dotnet publish windows -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o windows/out
+```
+
+`windows/out/TinyTails.exe` 需要 [Windows x64 版 .NET 10 桌面运行时](https://dotnet.microsoft.com/download/dotnet/10.0)。要一起打包运行时，可将 `--self-contained false` 替换为 `--self-contained true -p:IncludeNativeLibrariesForSelfExtract=true`。
+
+用户设置保存在 `%APPDATA%\TinyTails`。双模式、窗口交互、骨骼动画和渲染的实现见 [Windows 架构说明](https://github.com/ChihayaAnonnn/tiny-tails/blob/f55a5e8056296c048b4190cd8ef216f7b2288825/docs/windows-architecture.md)。
+
+</details>
+
+### 在 Mac 上构建
+
+需要 macOS 14 或更高版本及 Xcode 命令行工具。
+
+```sh
+./build.sh --no-install
+open build/TinyTails.app
+```
+
+构建会生成支持 Apple 芯片和 Intel 处理器的 `TinyTails.app` 和 `TinyTails.zip`。省略 `--no-install` 会安装到 `~/Applications`。
+
+<details>
+<summary>Mac 版源码、测试与素材</summary>
 
 | 文件 | 功能 |
 |---|---|
@@ -95,27 +122,24 @@ TinyTails 基于 [brocketdesign 的 Cat Cursor](https://github.com/brocketdesign
 | `Play.swift` | 两种设置界面和 Mac 菜单 |
 | `Lang.swift` | 多语言支持，每种语言在 `Languages/` 目录下各有一个文件 |
 
-### 在 Windows 上构建
+TinyTails 的自定义样式保存在 `~/Library/Application Support/TinyTails/styles.json`。添加 `--frame-trace` 启动参数后，会在同一目录生成 `frames.csv`，记录桌宠绘制提交前的 CPU 耗时和可用的 Metal GPU 耗时。
 
-在 Windows 上安装 .NET 10 SDK，然后在仓库根目录运行 `dotnet build windows -c Release`。运行此版本时，请将 `windows/bin/Release/net10.0-windows/` 下的文件保留在同一目录中。
-
-要生成带有应用图标的 Windows x64 单文件可执行程序，请在构建完成后，从仓库根目录运行以下 PowerShell 命令。
-
-```powershell
-Start-Process 'windows/bin/Release/net10.0-windows/TinyTails.exe' -ArgumentList '--icon', 'windows/cat.ico' -Wait
-dotnet publish windows -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o windows/out
-```
-
-首次启动时，如果 `%APPDATA%\TinyTails` 尚不存在，TinyTails 会从 `%APPDATA%\Cat Cursor` 复制设置、自定义样式、图片和已添加的语言，原文件会保留。
-
-`windows/out/TinyTails.exe` 需要 .NET 10 桌面运行时。如果希望把运行时一起打包，可将 `--self-contained false` 替换为 `--self-contained true -p:IncludeNativeLibrariesForSelfExtract=true`。这样生成的文件会更大，但无需另行安装运行时。
-
-### Mac 版的样式、测试与素材
-
-在 Mac 上，自定义样式保存在 `~/Library/Application Support/Cat Cursor/styles.json`。运行 `CATCURSOR_DIR=$(mktemp -d) "build/Cat Cursor.app/Contents/MacOS/CatCursor" --logictest` 可以在不移动鼠标指针的情况下执行测试。
+运行 `./build.sh --test` 会重新构建通用二进制文件并在临时配置中执行无界面测试。在有桌面环境的 Mac 上，先运行 `./build.sh --no-install`，再运行 `TINYTAILS_DIR=$(mktemp -d) build/TinyTails.app/Contents/MacOS/TinyTails --logictest`，可同时检查菜单和音频播放。
 
 `promo/` 目录中的工具用于生成演示视频和图片，`promo/sound.py` 用于制作所有音效和音乐。
+
+</details>
 
 ## 致谢
 
 感谢 [brocketdesign](https://github.com/brocketdesign/cat-cursor) 从零创作了原版 Cat Cursor 的代码和美术素材。原作的灵感来自 [bitan paul (@bitan_builds)](https://x.com/bitan_builds/status/2136065279038029899) 提出的「Cat cursor」创意。
+
+<details>
+<summary>下载和安装原版 Cat Cursor（不含 TinyTails 的自主模式和窗口互动）</summary>
+
+[下载 Mac 版](https://github.com/brocketdesign/cat-cursor/releases/latest/download/Cat-Cursor.zip) · [下载 Windows 版](https://github.com/brocketdesign/cat-cursor/releases/latest/download/Cat-Cursor-Windows.zip) · [观看原版演示](https://github.com/brocketdesign/cat-cursor/releases/latest/download/cat-cursor-square.mp4)
+
+- **macOS 14 及以上**　解压后将 **Cat Cursor** 拖到「应用程序」。如果首次启动被系统阻止，请先确认来源可信，再到 **系统设置 → 隐私与安全性** 中选择 **仍要打开**。
+- **Windows 10 和 11**　解压后运行 **Cat Cursor.exe**。如果系统提示应用未签名，请先确认来源可信，再选择 **更多信息 → 仍要运行**。
+
+</details>

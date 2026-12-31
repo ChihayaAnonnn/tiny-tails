@@ -2,86 +2,113 @@
 
 [简体中文](README.md) · **English**
 
-Pick a desktop companion to follow your pointer. Try a cat, a fox, or a rabbit that hops faster as you move the mouse.
+A desktop pet for Windows and macOS. Let it follow your pointer or roam on its own, take naps and lend a paw when you move a window.
 
-TinyTails builds on [Cat Cursor by brocketdesign](https://github.com/brocketdesign/cat-cursor). The Windows version adds a dedicated rabbit rig, adaptive rendering and a .NET 10 build. [Build TinyTails for Windows](#build-on-windows) to try these changes.
+![Studio preview of a cat pushing and pulling from the side, a rabbit leaning over the top edge and a fox hanging from the bottom](docs/window-help.gif)
 
-![Characters running and talking](docs/demo.gif)
+**Preview** · [Get the preview source](https://github.com/ChihayaAnonnn/tiny-tails/tree/f55a5e8056296c048b4190cd8ef216f7b2288825) · [Run on Windows](#build-on-windows) · [Run on Mac](#build-on-mac) · [Meet more pets](docs/demo.gif)
 
-## Original Cat Cursor downloads
+## Two ways to play
 
-**[Download for Mac](https://github.com/brocketdesign/cat-cursor/releases/latest/download/Cat-Cursor.zip)** · macOS 14 or later, Apple Silicon and Intel
+Switch modes in Studio, the Windows system tray or the Mac menu bar. TinyTails remembers your choice.
 
-**[Download for Windows](https://github.com/brocketdesign/cat-cursor/releases/latest/download/Cat-Cursor-Windows.zip)** · Windows 10 or 11, new and a little less tested
+- **Pointer** is the default. Your pet follows the mouse and reacts to clicks, drags and scrolling.
+- **Autonomous** lets your pet wander, play and rest while you use your usual pointer. Drag a window back and forth by its title bar to see your pet switch from pushing to pulling. You stay in control of the window.
 
-[Watch the video](https://github.com/brocketdesign/cat-cursor/releases/latest/download/cat-cursor-square.mp4)
+Cats, foxes, dogs, rabbits and bears each have their own gait. All six superheroes can lend a paw too. Picture stickers only roam.
 
-## Install on a Mac
+To see the moves from different angles, switch to Autonomous mode, open **Settings → Preview window push and pull** and choose **Side**, **Above** or **Below**.
 
-1. Download and open the zip, then drag **Cat Cursor** to your Applications folder.
-2. Open it. macOS blocks it the first time, because the app isn't registered with Apple (that needs a paid developer account).
-3. Go to **System Settings > Privacy & Security**, scroll down and click **Open Anyway**. You only do this once.
+In **Settings**, you can set separate frame rate limits for the desktop pet and the Studio preview. The Windows renderer now uses less GPU time at the same frame rate.
 
-## Install on Windows
+## What your pet does
 
-1. Download the zip, right-click it and choose **Extract All**.
-2. Open **Cat Cursor.exe**. Windows shows a blue warning, because the app isn't signed (that needs a paid certificate). Click **More info > Run anyway**.
+![In Pointer mode a cat follows the mouse, taps, rolls and naps](docs/reactions.png)
 
-For framework-dependent builds of TinyTails, install the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) for Windows x64.
+Turn on sound in **Settings** to hear soft clicks, purrs and each animal’s own voice. You can also toss a ball of yarn onto the desktop from the tray or menu bar.
 
-The cat's icon sits next to the clock, and Control-Alt-Shift-C turns it on or off. To remove the app, quit it from that icon and delete the file.
+### Toys
 
-## Turning it off
+![Batting yarn, chasing a wind-up mouse, swatting a feather and hugging a plush fish](docs/toys.png)
 
-The app asks for no permissions and never goes online. On a Mac, to turn the cat off, press Control-Option-Command-C or use its menu bar icon. Quitting brings your normal arrow back.
-
-## What it does
-
-![Every reaction](docs/reactions.png)
-
-Clicks, scrolling, purring and dizzy falls have soft sound effects, and each animal has its own voice. Turn them on or off in the app's icon menu, or set the volume in the **Cursor** tab.
-
-It also has a ball of yarn you can throw around the screen (in the same menu).
-
-## Toys
-
-![Batting yarn, stalking a wind-up mouse, swatting a feather, hugging a plush fish](docs/toys.png)
-
-Leave the mouse alone for a few seconds and your cat starts to play. Pick its toy in the **Cursor** tab: a ball of yarn, a wind-up mouse, a feather, a plush fish, a surprise, or nothing.
+Your pet may start playing when you leave the pointer still or after a walk. Pick a toy in **Settings**, or choose **Surprise me** or **Nothing**.
 
 ## 12 characters
 
-![The built-in characters](docs/characters.png)
+![The 12 built-in characters](docs/characters.png)
 
 ## 6 superheroes
 
 ![Voltpaw, Emberfox, Frostbun, Bouldor, Duskclaw and Novahound](docs/heroes.png)
 
-Move fast or click to see their powers: lightning, fire, ice, earthquakes, shadow smoke and stars. They're at the end of the **Styles** row. You can also give a cape, a hero suit or a power to your own characters.
+Click the middle mouse button in Pointer mode or select **Both paws** in Studio to trigger a hero’s signature move. Turn on **Show bones** to see how the legs, ears, tail and cape move together.
 
-On Windows, click the middle mouse button or select **Both paws** in Studio to trigger the selected power’s signature move. Turn on **Show bones** to see how the legs, ears, tail and cape move together.
-
-[Watch them in action](https://www.youtube.com/shorts/15-0VEQwVsY)
-
-## Your language
-
-![The language picker, where every language has its own meow](docs/languages.png)
-
-English, 简体中文, Français, 日本語 and Español. The app follows your computer, and the speech bubble at the top of its window changes it.
-
-Yours isn't there? Click the speech bubble, then **Create a language…**. You get a small text file to translate, and **Add a language…** puts it in the app right away. To share it with everyone, see [how to translate](Languages/README.md).
+[Watch the heroes in action](https://www.youtube.com/shorts/15-0VEQwVsY)
 
 ## Make your own
 
-Change the colours, pattern, eyes, ears, tail and accessories, use any emoji or your own picture, or press **Surprise me**. The app's icons change to match.
+In Studio, change the colours, markings, face, body and accessories. Give your pet a cape or a superpower, import a picture, use an emoji or click **Surprise me**.
 
-The settings come in two designs, red yarn and golden cat parts. Switch between them at the top of the window.
+Switch between the [red yarn and golden cat parts themes](docs/make-your-own.png) at the top of the window.
 
-![The settings in both designs](docs/make-your-own.png)
+## Your language
+
+TinyTails follows your system language and supports English, 简体中文, Français, 日本語 and Español. Use the [language picker](docs/languages.png) at the top of the window to switch.
+
+To add a language, choose **Create a language…**, translate the text file and import it with **Add a language…**. See the [translation guide](Languages/README.md) to share your work.
+
+## Toggle your pet
+
+| Platform | Shortcut |
+| --- | --- |
+| Windows | `Ctrl + Alt + Shift + C` |
+| macOS | `Control + Option + Command + C` |
+
+You can also switch your pet on or off from the system tray or menu bar. Quitting restores your usual pointer.
 
 ## Build it yourself
 
-`./build.sh` builds the app, zips it and installs it in `~/Applications`. It needs Xcode's command line tools and nothing else.
+To try the roaming and window interactions shown above, [download the preview source](https://github.com/ChihayaAnonnn/tiny-tails/archive/f55a5e8056296c048b4190cd8ef216f7b2288825.zip) and unzip it, or run `git switch feature/macos-windows-parity` in your clone. Run the commands for your platform from the source directory.
+
+On first launch, TinyTails imports existing Cat Cursor settings, custom styles, pictures and languages. The originals stay in place.
+
+### Build on Windows
+
+Install the .NET 10 SDK, then run the following command.
+
+```powershell
+dotnet run --project windows -c Release
+```
+
+<details>
+<summary>Single-file builds and developer notes</summary>
+
+Run `dotnet build windows -c Release` first, then generate the icon and package the app.
+
+```powershell
+Start-Process 'windows/bin/Release/net10.0-windows/TinyTails.exe' -ArgumentList '--icon', 'windows/cat.ico' -Wait
+dotnet publish windows -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o windows/out
+```
+
+`windows/out/TinyTails.exe` needs the [.NET 10 Desktop Runtime for Windows x64](https://dotnet.microsoft.com/download/dotnet/10.0). To bundle the runtime, replace `--self-contained false` with `--self-contained true -p:IncludeNativeLibrariesForSelfExtract=true`.
+
+Settings live in `%APPDATA%\TinyTails`. See the [Windows architecture guide (Chinese)](https://github.com/ChihayaAnonnn/tiny-tails/blob/f55a5e8056296c048b4190cd8ef216f7b2288825/docs/windows-architecture.md) for mode switching, window interactions, animation and rendering.
+
+</details>
+
+### Build on Mac
+
+Requires macOS 14 or later and Xcode Command Line Tools.
+
+```sh
+./build.sh --no-install
+open build/TinyTails.app
+```
+
+This creates a universal `TinyTails.app` for Apple Silicon and Intel, plus `TinyTails.zip`. Omit `--no-install` to install in `~/Applications`.
+
+<details>
+<summary>Mac source files, tests and media</summary>
 
 | File | What's in it |
 |---|---|
@@ -95,23 +122,24 @@ The settings come in two designs, red yarn and golden cat parts. Switch between 
 | `Play.swift` | The two designs of the settings, and the Mac menu |
 | `Lang.swift` | Languages, with one file each in `Languages/` |
 
-### Build on Windows
+Custom styles are saved in `~/Library/Application Support/TinyTails/styles.json`. Launch with `--frame-trace` to write CPU time before submission and available Metal GPU timings to `frames.csv` in the same folder.
 
-Install the .NET 10 SDK on Windows. From the repository root, run `dotnet build windows -c Release`. Keep the files in `windows/bin/Release/net10.0-windows/` together when running this build.
+Run `./build.sh --test` to rebuild the universal binary and run headless checks in a temporary profile. On a Mac with a desktop, run `./build.sh --no-install` followed by `TINYTAILS_DIR=$(mktemp -d) build/TinyTails.app/Contents/MacOS/TinyTails --logictest` to include menu and audio playback checks.
 
-To create a single Windows x64 executable with the app icon, run these PowerShell commands from the repository root after building.
+`promo/` draws the video and pictures, and `promo/sound.py` makes every sound and the music.
 
-```powershell
-Start-Process 'windows/bin/Release/net10.0-windows/TinyTails.exe' -ArgumentList '--icon', 'windows/cat.ico' -Wait
-dotnet publish windows -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o windows/out
-```
-
-On first launch, TinyTails copies settings, custom styles, pictures and added languages from `%APPDATA%\Cat Cursor` to `%APPDATA%\TinyTails` if the new folder does not exist. The originals are preserved.
-
-`windows/out/TinyTails.exe` needs the .NET 10 Desktop Runtime. For a larger standalone file, replace `--self-contained false` with `--self-contained true -p:IncludeNativeLibrariesForSelfExtract=true`.
-
-On a Mac, your own styles are saved in `~/Library/Application Support/Cat Cursor/styles.json`. `CATCURSOR_DIR=$(mktemp -d) "build/Cat Cursor.app/Contents/MacOS/CatCursor" --logictest` runs the checks without moving your pointer. `promo/` draws the video and pictures, and `promo/sound.py` makes every sound and the music.
+</details>
 
 ## Credits
 
 [brocketdesign](https://github.com/brocketdesign/cat-cursor) created the original Cat Cursor code and artwork from scratch, inspired by the "Cat cursor" concept by [bitan paul (@bitan_builds)](https://x.com/bitan_builds/status/2136065279038029899).
+
+<details>
+<summary>Download the original Cat Cursor (without TinyTails roaming or window interactions)</summary>
+
+[Download for Mac](https://github.com/brocketdesign/cat-cursor/releases/latest/download/Cat-Cursor.zip) · [Download for Windows](https://github.com/brocketdesign/cat-cursor/releases/latest/download/Cat-Cursor-Windows.zip) · [Watch the original demo](https://github.com/brocketdesign/cat-cursor/releases/latest/download/cat-cursor-square.mp4)
+
+- **macOS 14 or later** — Unzip the file and drag **Cat Cursor** to Applications. If macOS blocks the first launch, verify the source before choosing **System Settings → Privacy & Security → Open Anyway**.
+- **Windows 10 and 11** — Unzip the file and run **Cat Cursor.exe**. If Windows warns that the app is unsigned, verify the source before choosing **More info → Run anyway**.
+
+</details>
