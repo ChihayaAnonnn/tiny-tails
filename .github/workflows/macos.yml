@@ -13,8 +13,52 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Check translations
         run: python3 Languages/check.py
-      - name: Build for Apple Silicon and Intel and run isolated tests
-        run: ./build.sh --test
+      - name: Build and package for Apple Silicon and Intel
+        run: ./build.sh --no-install
+      - name: Verify the archive and run the packaged tests
+        run: |
+          set -euo pipefail
+          ditto -x -k build/TinyTails.zip "$RUNNER_TEMP/unpacked"
+          app="$RUNNER_TEMP/unpacked/TinyTails.app"
+          exe="$app/Contents/MacOS/TinyTails"
+          plutil -lint "$app/Contents/Info.plist"
+          test -s "$app/Contents/Resources/Cat.icns"
+          lipo -archs "$exe"
+          lipo -verify_arch arm64 x86_64 "$exe"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          TINYTAILS_DIR="$(mktemp -d)" "$exe" --logictest
+          cd build
+          shasum -a 256 TinyTails.zip | tee TinyTails.zip.sha256
+      - name: Render both Studio themes, menu and hero effects
+        run: |
+          set -euo pipefail
+          exe="$RUNNER_TEMP/unpacked/TinyTails.app/Contents/MacOS/TinyTails"
+          mkdir build/shots
+          TINYTAILS_DIR="$(mktemp -d)" "$exe" --langsheet "$PWD/build/shots"
+          TINYTAILS_DIR="$(mktemp -d)" "$exe" --heroes "$PWD/build/shots/heroes.png"
+          test -s build/shots/heroes.png
+          for lang in en zh-Hans fr ja es; do
+            for theme in yarn parts; do
+              test -s "build/shots/$lang-$theme-5.png"
+              test -s "build/shots/$lang-menu-$theme.png"
+            done
+          done
+      - name: Upload interface previews
+        uses: actions/upload-artifact@v6
+        with:
+          name: TinyTails-macOS-previews
+          path: build/shots/*.png
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload verified macOS build
+        uses: actions/upload-artifact@v6
+        with:
+          name: TinyTails-macOS-universal
+          path: |
+            build/TinyTails.zip
+            build/TinyTails.zip.sha256
+          if-no-files-found: error
+          compression-level: 0

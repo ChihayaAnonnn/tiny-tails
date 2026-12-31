@@ -92,6 +92,8 @@ enum SelfTest {
         }
         if !headless || MTLCreateSystemDefaultDevice() != nil {
             check("Metal clears pixels outside the pet and draws its body", renderTest())
+        } else {
+            print("SKIP live Metal rendering (no GPU on this runner)")
         }
         for _ in 0..<200 { let r = Style.random(); if (try? JSONDecoder().decode(Style.self, from: JSONEncoder().encode(r))) != r { check("style round trip", false) } }
         f = fresh(); _ = run(0.6, f) { _, _ in at(900, 500) }; _ = run(1.5, f) { _, _ in at(900, 500) }
