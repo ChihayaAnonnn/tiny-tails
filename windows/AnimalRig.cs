@@ -20,6 +20,21 @@ static class RigRegistry
     public static AnimalRig For(Animal species) => rigs[species];
 }
 
+// Use the same toe geometry when drawing a bent wrist and solving for contact.
+readonly record struct PawShape(float Radius, float Length, float Shorten, float Travel = 11,
+    float Drop = 3, float Splay = 0, float Ground = 5)
+{
+    public float Fold(float z) => clamp01((z - Ground) / Travel);
+    public V3 Offset(float fold, float side) => new(Length - Shorten * fold, Splay * side, -Drop * fold);
+
+    public V3 Wrist(V3 tip, float side)
+    {
+        // Invert the same linear toe fold even when landing on a low sill.
+        float fold = clamp01((tip.z - Ground) / (Travel - Drop));
+        return tip - Offset(fold, side);
+    }
+}
+
 /// The shared four-legged gait and poses. Each animal overrides only the
 /// motions and body parts that differ from these defaults.
 abstract class AnimalRig
@@ -33,6 +48,64 @@ abstract class AnimalRig
 
     public virtual Pose Rest(float time) => Pose.Rest;
     public virtual void FinishPose(ref Pose p, Act act, float time) { }
+    public virtual WindowProfile Window => null;
+    public bool CanBrace => Window != null;
+    protected virtual PawShape Forepaw => default;
+    protected virtual void BraceSide(ref Pose p, float phase, WindowPose contact) { }
+
+    public void Brace(ref Pose p, float phase, WindowPose contact)
+    {
+        float x = contact.X * contact.Side - 7;
+        p.fl = new V3(x, Window.Width, contact.Y + 10 + 6 * contact.Side);
+        p.fr = new V3(x, -Window.Width, contact.Y + 10 - 6 * contact.Side);
+        BraceSide(ref p, phase, contact);
+    }
+
+    public void Plant(ref Pose p, ref Pose velocity, Pose goal, float heading, WindowPose contact)
+    {
+        float grip = contact.Grip;
+        if (contact.Side == 0)
+        {
+            // Keep the pointer drag's gait and body springs. Only the two
+            // leading paws need to meet the window instead of a single point.
+            var projection = new Rig.Projection(p, heading);
+            float sign = contact.Edge == WindowEdge.Top ? 1 : -1;
+            V3 Wrist(V3 pad, float side)
+            {
+                var toe = pad + Forepaw.Offset(Forepaw.Fold(pad.z), side);
+                float x = contact.X + sign * side * (Window.Width + 1);
+                float y = contact.Y + sign * Forepaw.Radius;
+                return Forepaw.Wrist(projection.Pin(toe, x, y), side);
+            }
+            p.fl = V3.Mix(p.fl, Wrist(goal.fl, 1), grip);
+            p.fr = V3.Mix(p.fr, Wrist(goal.fr, -1), grip);
+        }
+        else
+        {
+            ReachSide(ref p, heading, contact, grip);
+            p.hl = V3.Mix(p.hl, goal.hl, grip);
+            p.hr = V3.Mix(p.hr, goal.hr, grip);
+            velocity.hl *= 1 - grip; velocity.hr *= 1 - grip;
+        }
+        velocity.fl *= 1 - grip; velocity.fr *= 1 - grip;
+    }
+    void ReachSide(ref Pose p, float heading, WindowPose contact, float grip)
+    {
+        float scale = 1 - p.squash * .5f, c = cos(heading), s = sin(heading);
+        if (abs(c) < .8f) return;
+        float stretch = 1 + p.squash, lift = p.lift;
+        V3 Wrist(float side)
+        {
+            float y = side * (Window.Width + Forepaw.Splay);
+            float x = (contact.X * contact.Side - Forepaw.Radius) / (scale * abs(c)) + y * s / c;
+            float depth = scale * (x * s + y * c);
+            float height = contact.Y + side * contact.Side * Window.Spread;
+            float z = (Rig.HeightAt(height, depth) - lift) / stretch;
+            return Forepaw.Wrist(new V3(x, y, z), side);
+        }
+        p.fl = V3.Mix(p.fl, Wrist(1), grip);
+        p.fr = V3.Mix(p.fr, Wrist(-1), grip);
+    }
 
     public virtual void Sleep(ref Pose p, float time, float elapsed)
     {

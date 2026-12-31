@@ -7,6 +7,34 @@ sealed class FoxRig : AnimalRig
     public override float EarResponse => .32f;
     public override TailMotion CreateTailMotion() => new TailMotion(22, 14);
     public override bool ShouldMirrorTail(Act act) => base.ShouldMirrorTail(act) || act is Act.wake or Act.fall;
+    public override WindowProfile Window { get; } = new(Reach: 56, Height: 28, Spring: 46,
+        Stride: 47, Stance: .56f, Width: 6, Spread: 8);
+    protected override PawShape Forepaw => new(4.3f, 4.5f, 3, Travel: 10);
+
+    protected override void BraceSide(ref Pose p, float phase, WindowPose contact)
+    {
+        // A low, long push. The brush sweeps against the hips, then flicks
+        // upwards as the shoulders brake and the hind legs take the load.
+        float push = max(0, contact.Load), pull = max(0, -contact.Load);
+        float hit = contact.Impact, beat = phase * 2 * PI;
+        float sway = sin(beat) * contact.Step, dip = cos(2 * beat) * contact.Step;
+        float lean = 8 * push - 10 * pull + 3 * hit;
+        p.hip = new V3(-18 + 3 * push, 2.5f * sway, 27 - 7 * pull + dip);
+        p.chest = new V3(8 + lean, -2 * sway, 37 - 10 * push + 5 * pull - 4 * hit - dip);
+        p.head = new V3(9 + .7f * lean, -sway, 62 - 7 * push + 4 * pull - 4 * hit - dip);
+        p.headYaw = -.39f * contact.Side + .05f * sway;
+        p.headPitch = .12f - .12f * push + .24f * pull - .12f * hit;
+        p.headRoll = -.05f * sway;
+        p.earBack = .2f + .55f * push + .3f * pull + .23f * hit;
+        p.eyeOpen = 1 - .26f * abs(contact.Load) - .4f * max(0, hit);
+        p.tailUp = .32f - .28f * push + .51f * pull + .6f * hit;
+        p.tailCurl = .17f + .17f * push - .14f * pull;
+        p.tailSide = -.62f * sway + .28f * contact.Side * contact.Load;
+        p.tailSideCurl = .07f * cos(beat) * contact.Step;
+        p.squash = -.04f * hit;
+        p.hl = new V3(-20, 6, 5) + Window.Footfall(phase, 7) * contact.Step;
+        p.hr = new V3(-20, -6, 5) + Window.Footfall(phase + .5f, 7) * contact.Step;
+    }
 
     public override Pose Rest(float time) => new Pose
     {
@@ -126,14 +154,14 @@ sealed class FoxRig : AnimalRig
         {
             float side = i % 2 == 0 ? 1 : -1;
             var pad = i switch { 0 => p.fl, 1 => p.fr, 2 => p.hl, _ => p.hr };
-            float fold = clamp01((pad.z - 5) / 10);
-            var toe = pad + new V3(4.5f - 3 * fold, 0, -3 * fold);
+            float fold = Forepaw.Fold(pad.z);
+            var toe = pad + Forepaw.Offset(fold, side);
             if (i < 2)
             {
                 var shoulder = p.chest + new V3(1, side * 6, -2);
                 var elbow = V3.Mix(shoulder, pad, .43f) + new V3(-4 - 3 * fold, side, 0);
                 var wrist = V3.Mix(shoulder, pad, .78f) + new V3(1 + 4 * fold, 0, 1);
-                rig.JointedLeg(shoulder, elbow, wrist, pad, toe, true, 6.8f, 5, 3.6f, 4.9f, 4.3f);
+                rig.JointedLeg(shoulder, elbow, wrist, pad, toe, true, 6.8f, 5, 3.6f, 4.9f, Forepaw.Radius);
             }
             else
             {

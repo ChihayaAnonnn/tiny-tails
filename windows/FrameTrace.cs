@@ -2,8 +2,8 @@ using System;
 using System.Diagnostics;
 using System.IO;
 
-// Opt-in desktop timings in microseconds. These are CPU-side elapsed times,
-// including waits, not GPU completion or the time pixels reached the monitor.
+// Opt-in desktop timings in microseconds. CPU columns include waits. The last
+// pair reports a completed pet draw and identifies its row by start_us.
 sealed class FrameTrace : IDisposable
 {
     StreamWriter file;
@@ -12,6 +12,7 @@ sealed class FrameTrace : IDisposable
     string path;
     PetFrame petFrame;
     internal long ReadbackBytes => Renderer.ReadbackBytes - bytes;
+    internal Renderer.GpuTimer Gpu { get; private set; }
 
     public static FrameTrace Open()
     {
@@ -19,7 +20,8 @@ sealed class FrameTrace : IDisposable
         try
         {
             trace.file = new StreamWriter(Path.Combine(Store.Folder, "frames.csv"), false);
-            trace.file.WriteLine("start_us,path,pet_us,prepare_us,lock_us,draw_us,submit_us,readback_bytes,simulation_us,pet_window_us,pet_frame");
+            trace.file.WriteLine("start_us,path,pet_us,prepare_us,lock_us,draw_us,submit_us,readback_bytes,simulation_us,pet_window_us,pet_frame,pet_gpu_start_us,pet_gpu_us");
+            trace.Gpu = new Renderer.GpuTimer();
             return trace;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -42,6 +44,7 @@ sealed class FrameTrace : IDisposable
     {
         start = started;
         bytes = Renderer.ReadbackBytes;
+        if (Gpu != null) Gpu.FrameStartUs = Us(start);
     }
     public void PetDrawn(PetFrame frame)
     {
@@ -68,7 +71,8 @@ sealed class FrameTrace : IDisposable
         if (path == "none") ready = locked = painted = effects;
         try
         {
-            file.WriteLine($"{Us(start)},{path},{Us(pet-start)},{Us(ready-pet)},{Us(locked-ready)},{Us(painted-locked)},{Us(effects-painted)},{ReadbackBytes},{Us(simulation)},{Us(end-effects)},{petFrame}");
+            string gpu = Gpu.Result is { } sample ? FormattableString.Invariant($"{sample.StartUs},{sample.DurationUs:F3}") : ",";
+            file.WriteLine($"{Us(start)},{path},{Us(pet-start)},{Us(ready-pet)},{Us(locked-ready)},{Us(painted-locked)},{Us(effects-painted)},{ReadbackBytes},{Us(simulation)},{Us(end-effects)},{petFrame},{gpu}");
             simulation = 0;
             if (++rows == 60000) Dispose(); // Bound the diagnostic file if left running.
         }
@@ -77,6 +81,8 @@ sealed class FrameTrace : IDisposable
 
     public void Dispose()
     {
+        Gpu?.Dispose();
+        Gpu = null;
         try { file?.Dispose(); } catch (IOException) { }
         file = null;
     }

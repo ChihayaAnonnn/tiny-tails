@@ -3,6 +3,34 @@ using static M;
 sealed class DogRig : AnimalRig
 {
     public override float MovementRate => 43;
+    public override WindowProfile Window { get; } = new(Reach: 54, Height: 30, Spring: 39,
+        Stride: 42, Stance: .58f, Width: 9, Spread: 9);
+    protected override PawShape Forepaw => new(5, 4.8f, 3, Travel: 12);
+
+    protected override void BraceSide(ref Pose p, float phase, WindowPose contact)
+    {
+        // Drive with the chest on short strides. Backpedalling drops the rump,
+        // chin up, with the floppy ears trailing the rebound of the head.
+        float push = max(0, contact.Load), pull = max(0, -contact.Load);
+        float hit = contact.Impact, effort = abs(contact.Load), beat = phase * 2 * PI;
+        float wag = sin(beat) * contact.Step, bounce = sin(2 * beat - .7f) * contact.Step;
+        float lean = 11 * push - 10 * pull + 4 * hit;
+        p.hip = new V3(-15, 3 * wag, 27 + 3 * bounce - 8 * pull);
+        p.chest = new V3(7 + lean, -2 * wag, 42 - 13 * push + 4 * pull + 2 * bounce - 5 * hit);
+        p.head = new V3(9 + .75f * lean, -2 * wag, 67 - 9 * push + 6 * pull + 3 * bounce - 6 * hit);
+        p.headYaw = -.36f * contact.Side;
+        p.headPitch = .13f - .2f * push + .29f * pull - .16f * hit;
+        p.headRoll = .13f * wag;
+        p.earBack = .25f + .46f * push + .2f * pull - .24f * bounce + .36f * hit;
+        p.eyeOpen = 1 - .18f * effort - .48f * max(0, hit);
+        p.mouth = .12f + .55f * effort + .09f * bounce;
+        p.tailUp = .86f + .36f * push - .43f * pull + .14f * bounce;
+        p.tailSide = -.48f * wag;
+        p.tailCurl = .2f + .12f * effort;
+        p.squash = -.058f * hit;
+        p.hl = new V3(-17, 10, 5) + Window.Footfall(phase, 12) * contact.Step;
+        p.hr = new V3(-17, -10, 5) + Window.Footfall(phase + .5f, 12) * contact.Step;
+    }
 
     public override Pose Rest(float time) => new Pose
     {
@@ -108,14 +136,14 @@ sealed class DogRig : AnimalRig
             bool front = i < 2;
             float side = i % 2 == 0 ? 1 : -1;
             var pad = i switch { 0 => pose.fl, 1 => pose.fr, 2 => pose.hl, _ => pose.hr };
-            float fold = clamp01((pad.z - 5) / 12);
+            float fold = Forepaw.Fold(pad.z);
             if (front)
             {
                 var shoulder = pose.chest + new V3(1, side * 8, -2);
                 var elbow = V3.Mix(shoulder, pad, .42f) + new V3(-5 - 2 * fold, side, 0);
                 var wrist = V3.Mix(shoulder, pad, .78f) + new V3(1 + 4 * fold, 0, 0);
-                var toe = pad + new V3(4.8f - 3 * fold, 0, -3 * fold);
-                rig.JointedLeg(shoulder, elbow, wrist, pad, toe, true, 8, 6.2f, 4.5f, 5.5f, 5);
+                var toe = pad + Forepaw.Offset(fold, side);
+                rig.JointedLeg(shoulder, elbow, wrist, pad, toe, true, 8, 6.2f, 4.5f, 5.5f, Forepaw.Radius);
             }
             else
             {

@@ -89,6 +89,49 @@ static class SelfTest
         Check("seated animation redraws and reuses frames", reused > 0 && reused < 150, reused + " of 150");
     }
 
+    static unsafe void RigDrawTests()
+    {
+        var a = new Animator();
+        bool Ink(Act move, float t)
+        {
+            a.play(move);
+            a.seek(t);
+            return Effects.Active(a);
+        }
+        Check("tap ink only uploads while the marks are visible",
+            !Ink(Act.leftPaw, .06f) && Ink(Act.bothPaws, .2f) && !Ink(Act.rightPaw, .41f));
+        Check("wait for the first sleep letter or star",
+            !Ink(Act.sleep, 1) && Ink(Act.sleep, 1.21f) && !Ink(Act.fall, .8f) && Ink(Act.fall, .81f));
+        a.toyShow = .5f;
+        Check("a fading toy keeps its layer across actions", Effects.Active(a));
+
+        const int w = 205, h = 189;
+        const float scale = .85f, ox = -.43f, oy = .39f;
+        var f = Rig.Build(Pose.Rest, Style.Builtins[0], -.6f, EyeMode.open, -1, 0);
+        var bounds = Renderer.RigBounds(f, w, h, scale, ox, oy);
+        Check("the pet viewport skips transparent margins and keeps derivative quads",
+            bounds.Width > 0 && bounds.Height > 0 && bounds.Width * bounds.Height < w * h / 2 &&
+            (bounds.Left | bounds.Top | bounds.Right | bounds.Bottom) % 2 == 0, bounds);
+        Check("a clipped viewport stays on the canvas",
+            Renderer.RigBounds(f, w, h, scale, 90, 0).Left == 0 &&
+            Renderer.RigBounds(f, w, h, scale, 400, 0).IsEmpty);
+
+        using var image = new Surface(w, h);
+        var pixels = new ReadOnlySpan<int>((void*)image.bits, w * h);
+        Renderer.Shared.Draw(f, image, scale, ox, oy);
+        var original = pixels.ToArray();
+        // Push the visible rig to the end of the 100-entry buffer. It must
+        // produce the same edge samples even in the last mask word.
+        var far = new Prim { a = new(-500, -500, 0, 1), b = new(-501, -501, 0, 1),
+            sh = new(-500, -500, -501, -501) };
+        f.prims.InsertRange(0, Enumerable.Repeat(far, 100 - f.prims.Count));
+        Renderer.Shared.Draw(f, image, scale, ox, oy);
+        Check("all four coverage mask words preserve the rendered pet",
+            original.Any(p => p != 0) && pixels.SequenceEqual(original));
+        Renderer.Shared.Draw(f, image, scale, 400, 0);
+        Check("empty viewport clears the previous pet", !pixels.ContainsAnyExcept(0));
+    }
+
     static void RigStrategyTests()
     {
         var desktop = new Animator();
@@ -200,6 +243,256 @@ static class SelfTest
             }
             Check(hero.name + " uses " + pet.name + " limbs across all actions", matched);
         }
+    }
+
+    static void WindowMotionTests()
+    {
+        var rect = new Native.RECT { l = -960, t = -90, r = -360, b = 450 };
+        var moved = rect; moved.l += 15; moved.r += 15;
+        var resized = moved; resized.b += 5;
+        Check("window tracking rejects stationary frames and resizing",
+            WindowTracker.IsTranslation(rect, moved) && !WindowTracker.IsTranslation(rect, resized) &&
+            !WindowTracker.IsTranslation(rect, rect));
+        Check("window bounds use the pet scale on negative monitors",
+            WindowSample.FromPixels(1, rect, 1.5) == new WindowSample(1, -640, -300, -240, 60));
+
+        var area = new WorkArea(0, 0, 1600, 900);
+        var impacts = new Dictionary<Animal, double>();
+        foreach (var animal in Enum.GetValues<Animal>().Where(a => a != Animal.picture))
+        foreach (int hz in new[] { 30, 60, 180 })
+        foreach (int side in new[] { 1, -1 })
+        {
+            var style = Style.Builtins.First(s => s.animal == animal).Copy();
+            style.outlineWidth = side > 0 ? .65f : 1.35f;
+            double dt = 1.0 / hz, k = side > 0 ? .72 : 1.25;
+            var pet = new AutonomousController(new P2(800 - side * 440, 220)) { size = k, outlineWidth = style.outlineWidth };
+            pet.anim.Species = animal;
+            var profile = pet.anim.Strategy.Window;
+            double worst = 0, braking = 0, first = 0, slide = 0, separation = 100;
+            int frames = 0, planted = 0;
+            float push = 0, pull = 0;
+            bool reversed = false;
+            var neutral = Braced(animal, 0, 0);
+            V2? last = null;
+            for (int i = 0; i < 3 * hz; i++)
+            {
+                double t = i * dt;
+                double x = 800 + side * (Math.Min(t, 1.5) - Math.Max(0, t - 1.75)) * 128 * k;
+                var window = new WindowSample(1, x - 180, 200 + 18 * t, x + 180, 600 + 18 * t);
+                pet.step(dt, window, area);
+                if (pet.anim.brace is not WindowPose p || p.Grip < .999f) continue;
+                if (++frames == 1) first = t;
+                double edge = side > 0 ? window.Left : window.Right;
+                var frame = Still.Build(pet.anim, style);
+                float radius = frame.prims.First(x => x.info.x == (int)Part.paw).b.w;
+                separation = Math.Min(separation, Math.Abs(frame.Paw(Act.leftPaw).y - frame.Paw(Act.rightPaw).y));
+                foreach (var paw in new[] { Act.leftPaw, Act.rightPaw })
+                {
+                    double toe = frame.Paw(paw).x - Rig.OriginX;
+                    double gap = (edge - pet.pos.x) * side / k - (toe * side + radius + frame.u.p1.y);
+                    worst = Math.Max(worst, Math.Abs(gap));
+                }
+                // The rabbit rolls its long toes as it bends. Measure its pad.
+                var foot = animal == Animal.bunny ? frame.bones[2][^2] : frame.bones[2][^1];
+                foot.x += (float)(pet.pos.x / k);
+                bool support = pet.anim.phase > .03 && pet.anim.phase < profile.Stance - .03 && t > .9 && t < 1.45;
+                if (support && last is V2 prev) { planted++; slide = Math.Max(slide, Math.Abs(foot.x - prev.x)); }
+                last = support ? foot : null;
+                // Compare to this species' neutral brace. An upright bear's
+                // head is further back than a cat's even at the same load.
+                var pose = pet.anim.pose;
+                if (t > 1.25 && t < 1.5 && p.Load > .5)
+                    push = Math.Min(pose.head.x - neutral.head.x, pose.chest.x - neutral.chest.x);
+                if (t > 2.5 && p.Load < -.5)
+                    pull = Math.Min(neutral.head.x - pose.head.x, neutral.chest.x - pose.chest.x);
+                if (t > 1.48 && t < 1.7) braking = Math.Max(braking, p.Impact);
+                if (t > 2.2) reversed |= M.cos(pet.anim.heading) * side > .9 && pet.anim.gait < 0;
+            }
+            string label = $"{animal} side {side} at {hz} Hz";
+            Check("both front paws stay on the moving edge " + label,
+                frames > 2 * hz && first > .1 && worst < .05 && separation >= 2 * profile.Spread - .1,
+                $"first {first:F3}s, {frames} frames, gap {worst:F4}, separation {separation:F1}");
+            Check("hind foot stays planted " + label, planted > 1 && slide < .28, $"{planted} samples, slip {slide:F3}");
+            Check("brakes and pulls backwards on the same side " + label,
+                push > 2.5 && pull > 3 && reversed && braking > .04,
+                $"lean +{push:F2}/-{pull:F2}, impact {braking:F3}");
+            if (hz == 60 && side == 1) impacts[animal] = braking;
+            for (int i = 0; i < hz; i++) pet.step(dt, null, area);
+            Check("lets go and settles after release " + label, pet.anim.brace == null &&
+                pet.anim.act == Act.idle && pet.anim.pose.fl.z < 7);
+        }
+        Check("the bear carries more momentum into a stop than the cat and fox",
+            impacts[Animal.bear] > 1.2 * impacts[Animal.cat] && impacts[Animal.cat] > impacts[Animal.fox]);
+
+        // Inspect the actual rig strategies at the same effort, independent of
+        // approach distance and the animation phase at first contact.
+        Pose Braced(Animal animal, float phase, float load)
+        {
+            var rig = RigRegistry.For(animal);
+            var p = rig.Rest(0);
+            rig.Brace(ref p, phase, new WindowPose(48, 32, load, 0, 1, 1, WindowEdge.Left));
+            rig.FinishPose(ref p, Act.walk, 0);
+            return p;
+        }
+        var hop = Braced(Animal.bunny, .73f, .8f);
+        var coil = Braced(Animal.bunny, .23f, .8f);
+        Check("rabbit kicks with both feet and folds its ears", hop.hl.z == hop.hr.z && hop.hl.z > 16 &&
+            coil.hl.z == 5 && coil.hr.z == 5 && hop.hip.z > coil.hip.z + 12 && hop.earBack > coil.earBack);
+        var fox = Braced(Animal.fox, .25f, .8f);
+        Check("fox crouches and counterbalances with its brush",
+            fox.chest.z < 32 && fox.hip.y * fox.tailSide < 0 &&
+            Braced(Animal.fox, .25f, -.8f).tailUp > fox.tailUp + .5f);
+        var dog = Braced(Animal.dog, .25f, .8f);
+        Check("dog drives with alternating high steps and sits back to pull",
+            dog.hr.z > dog.hl.z + 9 && dog.mouth > .4f && dog.hip.z > Braced(Animal.dog, .25f, -.8f).hip.z + 5);
+        var bear = Braced(Animal.bear, .09f, .8f);
+        Check("bear transfers weight with both feet grounded and a broad stance",
+            bear.hl.z == 6 && bear.hr.z == 6 && bear.hl.y - bear.hr.y > 24);
+
+        var diagonal = new AutonomousController(new P2(442, 400));
+        bool stable = true;
+        for (int i = 0; i < 120; i++)
+        {
+            double x = 500 + i * 2, y = 280 - i * 2 + (i % 2 == 0 ? .5 : -.5);
+            diagonal.step(1.0 / 60, new WindowSample(1, x, y, x + 400, y + 460), area);
+            if (i > 50) stable &= diagonal.anim.brace is { Load: > .4f } && diagonal.anim.gait > 0;
+        }
+        Check("diagonal movement keeps the same stride direction", stable);
+        var still = new WindowSample(2, 500, 220, 950, 560);
+        var runner = new AutonomousController(new P2(378, 220));
+        for (int i = 0; i < 60; i++) runner.step(1.0 / 60, still, area);
+        runner.step(1.0 / 60, null, area);
+        runner.step(1.0 / 60, still, area);
+        bool freshContact = runner.anim.brace == null;
+        for (int i = 0; i < 17; i++) runner.step(1.0 / 60, still, area);
+        Check("a second drag interrupts release on the same window", freshContact && runner.anim.brace is { Grip: 1 });
+        var before = runner.pos;
+        bool attached = runner.anim.brace.HasValue;
+        runner.step(.016, new WindowSample(2, 880, 220, 1330, 560), area);
+        Check("a snapped window breaks contact without teleporting", attached && runner.anim.brace == null &&
+            Math.Abs(runner.pos.x - before.x) < 20);
+        runner.Rescale(2.0 / 3);
+        Check("DPI change preserves physical position", Math.Abs(runner.pos.x * 1.5 - before.x) < .1);
+        foreach (var style in Style.Builtins.Where(s => s.hero != Power.none))
+        {
+            runner.anim.Species = style.animal;
+            runner.step(1.0 / 60, still, area);
+            bool reset = runner.anim.brace == null;
+            for (int i = 0; i < 60; i++) runner.step(1.0 / 60, still, area);
+            var frame = Still.Build(runner.anim, style);
+            Check($"switching to {style.id} regrips the same window with a cape", reset &&
+                runner.anim.brace is { Grip: 1 } && frame.cape != null && frame.prims.Count <= 100, frame.prims.Count);
+        }
+        runner.anim.Species = Animal.picture;
+        bool walked = false;
+        for (int i = 0; i < 360; i++)
+        {
+            runner.step(1.0 / 60, still, area);
+            walked |= runner.anim.act == Act.walk;
+        }
+        Check("stickers roam without gripping windows", walked && runner.anim.brace == null);
+        VerticalWindowTests();
+    }
+
+    static void VerticalWindowTests()
+    {
+        var area = new WorkArea(0, 0, 1600, 960);
+        foreach (var animal in Enum.GetValues<Animal>().Where(a => a != Animal.picture))
+        foreach (var edge in new[] { WindowEdge.Top, WindowEdge.Bottom })
+        foreach (int hz in new[] { 30, 60, 180 })
+        {
+            bool top = edge == WindowEdge.Top;
+            var style = Style.Builtins.First(s => s.animal == animal && (s.hero != Power.none) == (hz == 60)).Copy();
+            style.outlineWidth = hz == 30 ? .6f : 1.4f;
+            int inward = top ? -1 : 1;
+            double k = top ? .72 : 1.25, dt = 1.0 / hz;
+            var pet = new AutonomousController(new P2(800, top ? 735 : 150)) { size = k, outlineWidth = style.outlineWidth };
+            pet.anim.Species = animal;
+            int held = 0, pushing = 0, pulling = 0;
+            double gap = 0, brake = 0;
+            bool stable = true;
+            for (int i = 0; i < 3 * hz; i++)
+            {
+                double t = i * dt, x = 520 + 30 * k * t;
+                double y = 330 + inward * (Math.Min(t, 1.4) - Math.Max(0, t - 1.7)) * 132 * k;
+                var window = new WindowSample(1, x, y, x + 550, y + 290);
+                pet.step(dt, window, area);
+                if (pet.anim.brace is not WindowPose p || p.Grip < 1) continue;
+                held++;
+                var frame = Still.Build(pet.anim, style);
+                stable &= p.Edge == edge && pet.anim.act == Act.drag && frame.prims.Count <= 100 &&
+                    (top || frame.u.p3.x == 0) &&
+                    Math.Abs(frame.Paw(Act.leftPaw).x - frame.Paw(Act.rightPaw).x) > 12;
+                // Measure the outermost painted point of both palm and toe.
+                double rim = ((top ? window.Top : window.Bottom) - pet.pos.y) * inward / k;
+                foreach (var paw in frame.prims.Where(b => b.info.x == (int)Part.paw).Take(2))
+                {
+                    double Extent(V4 v) => (v.y - Rig.OriginY) * inward + v.w + frame.u.p1.y;
+                    gap = Math.Max(gap, Math.Abs(rim - Math.Max(Extent(paw.a), Extent(paw.b))));
+                }
+                if (t > .9 && t < 1.4 && p.Load > .5) pushing++;
+                if (t > 2.4 && p.Load < -.5) pulling++;
+                if (t >= 1.4 && t < 1.65) brake = Math.Max(brake, p.Impact);
+            }
+            string label = $"{style.id} {edge} at {hz} Hz";
+            Check("holds the horizontal edge " + label, stable && held > 2 * hz && gap < .05,
+                $"{held} frames, gap {gap:F4}");
+            Check("keeps dragging through braking and reversal " + label,
+                pushing > hz / 3 && pulling > hz / 3 && brake > .04, brake);
+            if (hz == 60)
+            {
+                // Compare local joints over a complete stride. Only the front paws
+                // and the orientation of the whole rig adapt to the window.
+                var pointer = new Animator { Species = animal, heading = pet.anim.heading };
+                var grip = new Animator { Species = animal, heading = pet.anim.heading, brace = pet.anim.brace };
+                pointer.play(Act.drag);
+                grip.play(Act.drag);
+                bool same = grip.brace.HasValue;
+                for (int i = 0; i < hz; i++)
+                {
+                    pointer.gait = grip.gait = Animator.WalkGait(i * 3);
+                    pointer.step((float)dt);
+                    grip.step((float)dt);
+                    var a = pointer.pose;
+                    var b = grip.pose;
+                    same &= pointer.phase == grip.phase && a.head.Equals(b.head) && a.chest.Equals(b.chest) &&
+                        a.hip.Equals(b.hip) && a.hl.Equals(b.hl) && a.hr.Equals(b.hr);
+                }
+                Check("uses the pointer drag pose and cadence " + label, same);
+            }
+            for (int i = 0; i < hz; i++) pet.step(dt, null, area);
+            Check("lowers both paws on release " + label, pet.anim.brace == null &&
+                Math.Abs(pet.anim.pose.rollY) < .01 && pet.anim.pose.fl.z < 7 && pet.anim.pose.fr.z < 7);
+        }
+
+        var profile = RigRegistry.For(Animal.cat).Window;
+        WindowEdge? Pick(WindowSample w, P2 feet, P2 drift = default) =>
+            WindowAnchor.Choose(w, area, feet, 1, profile, drift)?.Edge;
+        var wide = new WindowSample(1, 30, 400, 1580, 426);
+        Check("wide short windows accept either horizontal edge",
+            Pick(wide, new P2(450, 410)) == WindowEdge.Top && Pick(wide, new P2(450, 292)) == WindowEdge.Bottom);
+        Check("rejects covered edges and falls back to a visible one",
+            Pick(new WindowSample(1, 30, 60, 1580, 880), new P2(400, 500)) == null &&
+            Pick(new WindowSample(1, 30, 260, 1580, 880), new P2(400, 800)) == WindowEdge.Bottom);
+        var square = new WindowSample(1, 500, 280, 900, 680);
+        var corner = new P2(540, 630);
+        Check("initial drag intent breaks a tie near a corner",
+            Pick(square, corner, new P2(0, 100)) == WindowEdge.Top &&
+            Pick(square, corner, new P2(100, 0)) == WindowEdge.Left);
+        var waiting = new AutonomousController(new P2(700, square.Bottom - WindowAnchor.Below - 1));
+        var facing = new WindowAnchor(WindowEdge.Bottom, 0).Facing;
+        waiting.anim.heading = facing;
+        waiting.step(1.0 / 60, square, area);
+        Check("a nearby overhead grip avoids a full turn", Math.Abs(waiting.anim.heading - facing) < .01);
+        var traveller = new AutonomousController(new P2(800, 430));
+        for (int i = 0; i < 60; i++) traveller.step(1.0 / 60, wide, area);
+        for (int i = 1; i <= 60; i++)
+            traveller.step(1.0 / 60, wide with { Left = 30 + i, Right = 1580 + i }, area);
+        Check("sliding along a sill keeps the grip without adding vertical load",
+            traveller.anim.brace is { Edge: WindowEdge.Top, Grip: 1, Load: 0 } && traveller.pos.x > 855);
+        for (int i = 1; i <= 145; i++)
+            traveller.step(1.0 / 60, new WindowSample(1, 90, 400 + 3 * i, 1640, 426 + 3 * i), area);
+        Check("lets go before the ears run off screen", traveller.anim.brace == null && area.Contains(traveller.pos));
     }
 
     static void GaitTests()
@@ -554,6 +847,27 @@ static class SelfTest
             Check($"overlay session {i + 1} releases mouse input", started && sink != 0 && !IsWindow(sink) &&
                 overlay.failed == null && !RegisteredDevices().Any(d => d.page == 1 && d.usage == 2), overlay.failed);
         }
+
+        var settings = new Model();
+        settings.set.hidePointer = false;
+        var modes = new Overlay(settings);
+        int passes = 0;
+        bool correct = true;
+        ready.Reset();
+        modes.modeStarted = pet =>
+        {
+            bool free = passes == 1;
+            bool mouse = RegisteredDevices().Any(d => d.page == 1 && d.usage == 2);
+            correct &= (pet is AutonomousController) == free && mouse != free;
+            if (++passes == 3) { ready.Set(); return false; }
+            settings.set.mode = free ? PetMode.Pointer : PetMode.Autonomous;
+            return true;
+        };
+        modes.Start();
+        bool complete = ready.Wait(5000);
+        modes.Stop();
+        Check("live mode switches register mouse input only for the pointer", complete && correct && passes == 3 &&
+            modes.failed == null && !RegisteredDevices().Any(d => d.page == 1 && d.usage == 2), modes.failed);
     }
 
     static void HeroTests()
@@ -815,12 +1129,14 @@ static class SelfTest
             if (hero.id == "frostbun") Check("Frostbun uses articulated rabbit legs and ears", rig.bones[2].Length == 5 && rig.bones[6].Length == 5);
         }
         FrameTests();
+        RigDrawTests();
         RigStrategyTests();
         CatTests();
         RabbitTests();
         FoxTests();
         RigTests();
         GaitTests();
+        WindowMotionTests();
         var f = Fresh(); Check("settles to idle", f.anim.act == Act.idle, f.anim.act);
         var paw = Rig.ProjectGround(M.cos(f.anim.heading) * 33, M.sin(f.anim.heading) * 33);
         Check("paws rest on the pointer", M.hypot(f.pos.x + paw.x * 0.72 - 500, f.pos.y + paw.y * 0.72 - 501) < 2);
@@ -879,6 +1195,10 @@ static class SelfTest
         Check("preserves cross-platform style encoding", saved.GetProperty("pattern").GetInt32() == 2 && saved.GetProperty("animal").GetString() == "fox" && saved.GetProperty("accessory").GetString() == "bow");
         Check("new settings start muted", !new Settings().sounds);
         var a1 = new Model(); a1.SetSounds(false);
+        Check("old profiles start in pointer mode", legacy.mode == PetMode.Pointer);
+        a1.SetMode(PetMode.Autonomous); a1.Save();
+        Check("autonomous mode survives restart", new Model().set.mode == PetMode.Autonomous);
+        a1.SetMode(PetMode.Pointer);
         a1.set.desktopFps = -5; a1.set.previewFps = 9999; a1.Save();
         var fallback = new Model().set;
         Check("unsupported limits fall back safely", fallback.desktopFps == 60 && fallback.previewFps == 0);
@@ -1091,6 +1411,44 @@ static class SelfTest
         Check("tray selects custom pets", model.Current.id == model.custom.Last().id);
         Click(buttons.First(x => (string)x.Tag == "midnight")); wait(.2);
         Check("tray selects built-in pets", model.Current.id == "midnight");
+        Click(Named(Lang.L("mode.autonomous"))); wait(.1);
+        Check("tray enables autonomous Studio settings", model.set.mode == PetMode.Autonomous &&
+            !Studio.Inside(studio).Any(x => AutomationProperties.GetName(x) == Lang.L("cursor.hideArrow")));
+        studio.TestTile(Lang.L("mode.previewSide"));
+        for (int i = 0; i < 60 && studio.PreviewContact is not { Load: > .3f }; i++) wait(.05);
+        Check("window preview pushes with the desktop controller", studio.PreviewContact is { Load: > .3f });
+        studio.Snap(Path.Combine(dir, "push-window.png"));
+        for (int i = 0; i < 80 && studio.PreviewContact is not { Load: < -.3f }; i++) wait(.05);
+        Check("window preview reverses into a pull", studio.PreviewContact is { Load: < -.3f });
+        studio.Snap(Path.Combine(dir, "pull-window.png"));
+        foreach (var edge in new[] { WindowEdge.Top, WindowEdge.Bottom })
+        {
+            studio.TestTile(Lang.L("mode.preview" + edge));
+            for (int i = 0; i < 70 && studio.PreviewContact is not { Load: > .3f }; i++) wait(.05);
+            Check($"preview pushes from {edge}", studio.Preview.move == Act.drag &&
+                studio.PreviewContact is { Load: > .3f } p && p.Edge == edge);
+            studio.Snap(Path.Combine(dir, $"window-{edge}.png"));
+            for (int i = 0; i < 80 && studio.PreviewContact is not { Load: < -.3f }; i++) wait(.05);
+            Check($"preview pulls from {edge}", studio.Preview.move == Act.drag &&
+                studio.PreviewContact is { Load: < -.3f } q && q.Edge == edge);
+        }
+        foreach (var id in new[] { "bouldor", "fox", "puppy", "bunny" })
+        {
+            Click(buttons.First(x => (string)x.Tag == id));
+            bool fresh = studio.PreviewContact == null;
+            for (int i = 0; i < 60 && studio.PreviewContact is not { Grip: 1 }; i++) wait(.05);
+            Check($"tray switch restarts window preview for {id}", fresh && model.Current.id == id &&
+                studio.Preview.species == model.Current.animal && studio.PreviewContact is { Grip: 1, Edge: WindowEdge.Bottom });
+        }
+        Click(buttons.First(x => (string)x.Tag == "frog"));
+        Check("switching to a sticker stops the window preview", studio.PreviewContact == null &&
+            !Studio.Inside(studio).Any(x => AutomationProperties.GetName(x) == Lang.L("mode.preview")));
+        Click(buttons.First(x => (string)x.Tag == "midnight"));
+        studio.TestTile(Lang.L("mode.previewSide"));
+        for (int i = 0; i < 60 && studio.PreviewContact == null; i++) wait(.05);
+        Check("returning from a sticker restores window interaction", studio.PreviewContact != null);
+        Click(Studio.Inside(studio).OfType<Button>().Single(x => AutomationProperties.GetName(x) == Lang.L("mode.pointer")));
+        Check("Studio switches back to pointer mode", model.set.mode == PetMode.Pointer && studio.PreviewContact == null);
         var pets = Studio.Inside(studio).OfType<Wpf.Ui.Controls.ListView>().Single();
         Check("tray selection updates the Fluent gallery", Equals(pets.SelectedValue, "midnight"));
         pets.SelectedValue = "marmalade";

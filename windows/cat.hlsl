@@ -1,8 +1,9 @@
 // The Mac shader, in HLSL.
 struct Prim { float4 a, b, sh, up, info; };
-struct U { float4 view, headC, headF, headL, headU, fur, fur2, eye, pupil, outline, lineC, inner, acc, p1, p2, p3; };
+struct U { float4 view, headC, headF, headL, headU, fur, fur2, eye, pupil, outline, lineC, inner, acc, p1, p2, p3, shadow; };
 cbuffer C0 : register(b0) { U u; };
-cbuffer C1 : register(b1) { Prim pr[100]; };
+// Outward extents (-minX, -minY, maxX, maxY) in each distance field's coordinates.
+cbuffer C1 : register(b1) { Prim pr[100]; float4 boxes[100], shBoxes[100]; };
 float4 vs(uint i : SV_VertexID) : SV_Position { float2 p = float2(i & 2, (i << 1) & 2); return float4(p * 2 - 1, 0, 1); }
 
 float cross2(float2 a, float2 b) { return a.x * b.y - a.y * b.x; }
@@ -20,15 +21,49 @@ float smin(float a, float b, float k) { if (k < .01) return min(a, b); float h =
 float cover(float d, float aa) { return clamp(.5 - d / aa, 0.0, 1.0); }
 float hash(float2 p) { return frac(sin(dot(p, float2(41.3, 289.1))) * 43758.5); }
 
-float4 shade(float2 at) {
+// The ground shadow is much narrower than the full silhouette. Only exposed
+// ground needs a second pass over the bones. Preserve the smooth union order.
+float ground(float2 p, int n) {
+    float S = 1e3, contact = 1e3;
+    float2 gy = float2(1, 2.1);
+    [loop] for (int i = 0; i < n; i++) {
+        // Beyond S + 6 the smooth minimum cannot change. Contact fades out at 8.
+        [branch] if (any(float4(-p * gy, p * gy) > shBoxes[i] + (max(8, S + 6) + .05))) continue;
+        Prim q = pr[i];
+        float ds = cone(p * gy, q.sh.xy * gy, q.sh.zw * gy, q.a.w * .85, q.b.w * .85);
+        S = smin(S, ds, 6);
+        if (int(q.info.x) == 7) contact = min(contact, ds);
+    }
+    return u.p3.x * (.85 * smoothstep(9.0, -12.0, S) + .75 * smoothstep(8.0, -5.0, contact));
+}
+
+float4 shade(float2 at, bool center, inout uint4 candidates) {
     float s = u.view.x, aa = 1.3 / s;
     float2 p = float2(at.x, u.view.y - at.y) / s;
     int n = int(u.view.z);
-    float D = 1e3, best = -1e4, nearest = 1e3, S = 1e3, dh = 1e3, headZ = -1e4, dl = 1e3, legZ = -1e4;
-    float dEar = 1e3, dEar2 = 1e3, contact = 1e3; int win = 0, near = 0; float wt = 0, nt = 0; float3 nrm = float3(0, 0, 1);
+    float D = 1e3, best = -1e4, nearest = 1e3, dh = 1e3, headZ = -1e4, dl = 1e3, legZ = -1e4;
+    float dEar = 1e3, dEar2 = 1e3; int win = 0, near = 0; float wt = 0, nt = 0; float3 nrm = float3(0, 0, 1);
+    // A signed distance, the minimum and its smooth version can each vary
+    // by at most the sample displacement. Reserve twice the furthest tap's
+    // radius (0.396 pixels) plus a rounding margin for comparing two fields.
+    float margin = .8 / s + .05;
     [loop] for (int i = 0; i < n; i++) {
         Prim q = pr[i];
+        uint bit = 1u << (i & 31);
+        // Keep the closest bone, all contributors to the smooth silhouette,
+        // and the extra range used for leg and head creases.
+        float limit = max(max(nearest, D + q.up.w), max(2, 1 + aa * .5)) + margin;
+        if (center) {
+            [branch] if (any(float4(-p, p) > boxes[i] + limit)) continue;
+        } else {
+            [branch] if ((candidates[i >> 5] & bit) == 0) continue;
+        }
         float d = cone(p, q.a.xy, q.b.xy, q.a.w, q.b.w);
+        if (center && d <= limit) {
+            // Shader model 4 does not allow a variable-index write to a vector.
+            int word = i >> 5;
+            candidates |= uint4(word == 0, word == 1, word == 2, word == 3) << (i & 31);
+        }
         D = smin(D, d, q.up.w);
         float2 ba = q.b.xy - q.a.xy; float t = clamp(dot(p - q.a.xy, ba) / max(dot(ba, ba), 1e-3), 0.0, 1.0);
         float r = lerp(q.a.w, q.b.w, t), z = lerp(q.a.z, q.b.z, t);
@@ -42,10 +77,14 @@ float4 shade(float2 at) {
         if (part == 2) { if (d < dh) { dh = d; headZ = z; } }
         if ((part == 4 || part == 6) && d > 0 && d < dl) { dl = d; legZ = z; }
         if (part == 8) { if (q.info.w > 0) dEar = min(dEar, d); else dEar2 = min(dEar2, d); }
-        // The shadow lies on the ground, so it is as squashed as the ground is.
-        float2 gy = float2(1, 2.1); float ds = cone(p * gy, q.sh.xy * gy, q.sh.zw * gy, q.a.w * .85, q.b.w * .85);
-        S = smin(S, ds, 6); if (part == 7) contact = min(contact, ds);
     }
+    float inside = cover(D, aa), ow = u.p1.y, rim = cover(D - ow, aa);
+    float shadow = 0;
+    [branch] if (rim < 1 && all(p >= u.shadow.xy) && all(p <= u.shadow.zw)) shadow = ground(p, n);
+    float halo = .10 * smoothstep(ow + 3.5, ow, D);
+    float4 background = float4(0, 0, 0, max(shadow, halo));
+    background = background * (1 - rim) + float4(u.outline.rgb, 1) * rim;
+    [branch] if (inside == 0) return background;
     if (best < -9e3) { win = near; wt = nt; }
     Prim w = pr[win];
     int part = int(w.info.x), pat = int(u.p1.x);
@@ -187,17 +226,15 @@ float4 shade(float2 at) {
         col = lerp(col, nc, cover((length(g / float2(w2, h2)) - 1) * h2, aa / u.headC.w));
     }
 
-    float inside = cover(D, aa), ow = u.p1.y, rim = cover(D - ow, aa);
-    float shadow = u.p3.x * (.85 * smoothstep(9.0, -12.0, S) + .75 * smoothstep(8.0, -5.0, contact));
-    float halo = .10 * smoothstep(ow + 3.5, ow, D);                             // keeps the white edge readable on white pages
-    float4 c = float4(0, 0, 0, max(shadow, halo));
-    c = c * (1 - rim) + float4(u.outline.rgb, 1) * rim;
-    c = c * (1 - inside) + float4(col, 1) * inside;
-    return c;
+    return background * (1 - inside) + float4(col, 1) * inside;
 }
 // Coat markings have hard edges, so pixels where the colour changes are drawn from four samples.
 float4 fs(float4 pos : SV_Position) : SV_Target {
-    float4 c = shade(pos.xy); float3 e = fwidth(c.rgb);
+    uint4 candidates = 0;
+    float4 c = shade(pos.xy, true, candidates); float3 e = fwidth(c.rgb);
     if (max(e.x, max(e.y, e.z)) < .06) return c;
-    return (shade(pos.xy + float2(-.125, -.375)) + shade(pos.xy + float2(.375, -.125)) + shade(pos.xy + float2(-.375, .125)) + shade(pos.xy + float2(.125, .375))) * .25;
+    return (shade(pos.xy + float2(-.125, -.375), false, candidates) +
+            shade(pos.xy + float2(.375, -.125), false, candidates) +
+            shade(pos.xy + float2(-.375, .125), false, candidates) +
+            shade(pos.xy + float2(.125, .375), false, candidates)) * .25;
 }

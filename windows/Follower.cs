@@ -3,8 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using static M;
 
-struct P2 { public double x, y; public P2(double x, double y) { this.x = x; this.y = y; } }
-
 /// One frame of mouse state. The live app reads it from Windows; the self-test feeds a script. y points up.
 struct MouseSample
 {
@@ -16,17 +14,11 @@ struct MouseSample
     public bool busy, small, typed;
 }
 
-/// Decides what the cat does and where it stands. Position is the cat's feet.
-sealed class Follower
+/// Pointer mode. A scripted sample and a real mouse take the same path.
+sealed class Follower : PetController
 {
-    public readonly Animator anim = new Animator();
-    public P2 pos = new P2(400, 400);
-    public double size = 1;             // points per rig unit
-    public bool allowSleep = true;
-    public Plaything toy = Plaything.none;      // what it plays with when nothing happens
     public double calm; double playFrom = 12, playFor = 15;   // calm: no mouse and no keyboard
-    public double shrink = 1, idle, gap;
-    public Act? cue;                    // set for the one frame where a move with a sound begins
+    public double gap;
     P2? last, trail, downAt;            // trail: dragged behind the pointer like a leash, so the cat faces where it is going
     double velocity, scrollIdle = 9, dirX, runX, runStart, clock, cooldown, nextStretch = 14;
     float wanted = -2.3f; bool dragging;
@@ -133,7 +125,7 @@ sealed class Follower
         else if (idle > 6) { if (idle > nextStretch) { nextStretch = idle + random(14, 24); anim.play(Act.stretch, true); } else anim.play(Act.sit); }
         else anim.play(Act.idle);
 
-        anim.gait = anim.act == Act.run ? (float)Math.Min(3.4, Math.Max(2, unit / 120)) : (float)Math.Min(2.6, Math.Max(1.1, unit / 55));
+        anim.gait = anim.act == Act.run ? (float)Math.Min(3.4, Math.Max(2, unit / 120)) : Animator.WalkGait(unit);
         if (m.scroll != 0) anim.rollSpeed = clamp((float)Math.Abs(m.scroll) * 1.1f + 4, 4, 16) * (m.scroll > 0 ? -1 : 1);
         anim.step((float)dt);
     }

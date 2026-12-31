@@ -18,6 +18,7 @@ struct Uniforms
     public V4 p1;       // pattern, outline width, eye mode, eye open
     public V4 p2;       // mouth, spinner (-1 = none), nose, eye size
     public V4 p3;       // shadow alpha, pupil size, animal, unused
+    public V4 shadow;   // projected ground shadow bounds, set by the renderer
 }
 enum Part { body = 0, neck, head, foreleg, forelow, hindleg, hindlow, paw, ear, tail, acc, white, muzzle }
 
@@ -49,12 +50,13 @@ sealed partial class Rig
     public const float CanvasW = 240, CanvasH = 220, OriginX = 120, OriginY = 58;
     const float camS = 0.42f, camC = 0.9075f;       // camera looks down about 25 degrees
     public static V2 ProjectGround(float x, float y) => new V2(x, y * camS);
+    internal static float HeightAt(float projectedY, float depth) => (projectedY - depth * camS) / camC;
 
     readonly RigFrame o = new RigFrame();
     internal readonly Pose pose;
-    internal readonly bool rolling;
+    internal bool rolling => projection.rolling;
     internal readonly TailMotion tailMotion;
-    readonly float ch, sh, cx, sx, cy, sy;
+    readonly Projection projection;
     internal V3 Forward { get; private set; }
     internal V3 Left { get; private set; }
     internal V3 Up { get; private set; }
@@ -63,18 +65,61 @@ sealed partial class Rig
     Rig(Pose p, float heading, TailMotion tailMotion = null)
     {
         this.tailMotion = tailMotion;
-        pose = p; ch = cos(heading); sh = sin(heading); cx = cos(p.rollX); sx = sin(p.rollX); cy = cos(p.rollY); sy = sin(p.rollY);
-        rolling = abs(p.rollX) > 0.01f || abs(p.rollY) > 0.01f;
+        pose = p;
+        projection = new Projection(p, heading);
     }
-    V3 Rot(V3 v) { if (!rolling) return v; var a = new V3(v.x * cy + v.z * sy, v.y, -v.x * sy + v.z * cy); return new V3(a.x, a.y * cx - a.z * sx, a.y * sx + a.z * cx); }
-    V3 World(V3 q)
+
+    // The same transform projects bones and pins the dragged paws to a rim.
+    internal readonly struct Projection
     {
-        const float pivot = 23;
-        q.z -= pivot; q = Rot(q); q.z += pivot;
-        q.x *= 1 - pose.squash * 0.5f; q.y *= 1 - pose.squash * 0.5f; q.z = q.z * (1 + pose.squash) + pose.lift;
-        return new V3(q.x * ch - q.y * sh, q.x * sh + q.y * ch, q.z);
+        const float Pivot = 23;
+        readonly float ch, sh, cx, sx, cy, sy, scale, stretch, lift;
+        public readonly bool rolling;
+
+        public Projection(in Pose p, float heading)
+        {
+            ch = cos(heading); sh = sin(heading);
+            cx = cos(p.rollX); sx = sin(p.rollX); cy = cos(p.rollY); sy = sin(p.rollY);
+            rolling = abs(p.rollX) > .01f || abs(p.rollY) > .01f;
+            scale = 1 - p.squash * .5f; stretch = 1 + p.squash; lift = p.lift;
+        }
+
+        V3 Rot(V3 v)
+        {
+            if (!rolling) return v;
+            var a = new V3(v.x * cy + v.z * sy, v.y, -v.x * sy + v.z * cy);
+            return new V3(a.x, a.y * cx - a.z * sx, a.y * sx + a.z * cx);
+        }
+
+        public V3 World(V3 q)
+        {
+            q.z -= Pivot; q = Rot(q); q.z += Pivot;
+            q.x *= scale; q.y *= scale; q.z = q.z * stretch + lift;
+            return new V3(q.x * ch - q.y * sh, q.x * sh + q.y * ch, q.z);
+        }
+
+        public V3 ViewDir(V3 d)
+        {
+            var q = Rot(d);
+            var w = new V3(q.x * ch - q.y * sh, q.x * sh + q.y * ch, q.z);
+            return new V3(w.x, w.y * camS + w.z * camC, -w.y * camC + w.z * camS);
+        }
+
+        // Move a point in the camera plane without changing its depth.
+        public V3 Pin(V3 point, float x, float y)
+        {
+            var w = World(point);
+            float dx = x - w.x, dy = (y - w.y * camS - w.z * camC) / (camS * camS + camC * camC);
+            var v = new V3((dx * ch + dy * camS * sh) / scale,
+                (-dx * sh + dy * camS * ch) / scale, dy * camC / stretch);
+            if (!rolling) return point + v;
+            var a = new V3(v.x, v.y * cx + v.z * sx, -v.y * sx + v.z * cx);
+            return point + new V3(a.x * cy - a.z * sy, a.y, a.x * sy + a.z * cy);
+        }
     }
-    V3 ViewDir(V3 d) { var q = Rot(d); var w = new V3(q.x * ch - q.y * sh, q.x * sh + q.y * ch, q.z); return new V3(w.x, w.y * camS + w.z * camC, -w.y * camC + w.z * camS); }
+
+    V3 World(V3 q) => projection.World(q);
+    V3 ViewDir(V3 d) => projection.ViewDir(d);
     static V3 Proj(V3 w) => new V3(w.x + OriginX, w.y * camS + w.z * camC + OriginY, -w.y * camC + w.z * camS);
     static V2 Ground(V3 w) => new V2(w.x + w.z * 0.24f + OriginX, (w.y - w.z * 0.02f) * camS + OriginY - 1);
     internal V2 Flat(V3 p) { var q = Proj(World(p)); return new V2(q.x, q.y); }
@@ -202,6 +247,8 @@ sealed partial class Rig
         var pose = a.pose;
         if (a.act == Act.bothPaws && s.animal != Animal.picture)
             HeroMoves.Strike(ref pose, s.hero, a.t, a.viewSide);
+        // There is no ground plane under a pet hanging from a window.
+        if (a.brace is { Edge: WindowEdge.Bottom } contact) shadow *= 1 - contact.Grip;
         var rig = new Rig(tweak == null ? pose : tweak(pose), a.heading + a.spin, a.Tail);
         return rig.Run(a.Strategy, s, a.eyes, spinner, a.time, shadow, a.wind, a.cape);
     }

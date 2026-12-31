@@ -44,9 +44,8 @@ static class Program
         using (var one = new Mutex(true, Id, out bool first)) using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, Id + ".Show"))
         {
             if (!first) { show.Set(); return 0; }       // already running: just open its window
-            AppDomain.CurrentDomain.UnhandledException += (o, e) => SystemPointer.Restore(true);
+            AppDomain.CurrentDomain.UnhandledException += (o, e) => SystemPointer.Restore();
             AppDomain.CurrentDomain.ProcessExit += (o, e) => SystemPointer.Restore();
-            Process.Start(new ProcessStartInfo(Exe, "--guard " + Process.GetCurrentProcess().Id) { UseShellExecute = false });
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             var model = new Model();
             var overlay = new Overlay(model, diagnostics: args.Contains("--frame-trace"));
@@ -63,10 +62,28 @@ static class Program
         }
     }
 
-    /// A second, sleeping copy of the app that gives the arrow back if the first one is killed.
+    // Start the watchdog only when actually replacing a system cursor. The
+    // watchdog keeps this event alive if the main process is terminated.
+    static EventWaitHandle changedCursor;
+    static string GuardName(int pid) => Id + ".Cursor." + pid;
+    public static void GuardCursor(bool changed)
+    {
+        if (!changed) { changedCursor?.Reset(); return; }
+        if (changedCursor == null)
+        {
+            int pid = Environment.ProcessId;
+            changedCursor = new EventWaitHandle(true, EventResetMode.ManualReset, GuardName(pid));
+            using var guard = Process.Start(new ProcessStartInfo(Exe, "--guard " + pid) { UseShellExecute = false });
+        }
+        changedCursor.Set();
+    }
+
     static int Guard(int pid)
     {
+        EventWaitHandle.TryOpenExisting(GuardName(pid), out var pending);
+        using var signal = pending;
         try { using (var p = Process.GetProcessById(pid)) p.WaitForExit(); } catch (ArgumentException) { }
+        if (signal != null && !signal.WaitOne(0)) return 0;
         Thread.Sleep(150);
         if (!Mutex.TryOpenExisting(Id, out var again)) SystemPointer.Restore(true); else again.Dispose();     // unless it was started anew
         return 0;

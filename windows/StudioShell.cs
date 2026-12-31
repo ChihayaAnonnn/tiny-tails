@@ -44,18 +44,10 @@ sealed partial class Studio
         tile.BorderBrush = selected ? Accent : Brushes.Transparent;
         caption.Foreground = selected ? Strong : Dark;
     }
-    void Highlight(Button button, bool chosen)
-    {
-        button.Background = chosen ? Theme.Tint : PageBrush;
-        button.FontWeight = chosen ? FontWeights.SemiBold : FontWeights.Normal;
-        button.Foreground = chosen ? Strong : Dark;
-        button.BorderBrush = chosen ? Accent : Brushes.Transparent;
-        AutomationProperties.SetItemStatus(button, chosen ? L("state.on") : "");
-    }
     void Colours()
     {
         scene.Yarn = Toy.Yarn(model);
-        foreach (var item in moves) Highlight(item.Value, item.Key == act);
+        foreach (var item in moves) Highlight(item.Value, demo == null && item.Key == act);
         Highlight(bone, bones);
     }
 
@@ -152,8 +144,9 @@ sealed partial class Studio
     DockPanel Inspector()
     {
         var editor = new DockPanel();
+        DockAt(editor, modePicker, Dock.Top);
         var row = new UniformGrid { Rows = 1, Margin = new Thickness(10, 10, 10, 9) };
-        Symbol[] icons = { Symbol.PaintBrush24, Symbol.Eye24, Symbol.Shapes24, Symbol.BowTie24, Symbol.Sticker24, Symbol.Cursor24 };
+        Symbol[] icons = { Symbol.PaintBrush24, Symbol.Eye24, Symbol.Shapes24, Symbol.BowTie24, Symbol.Sticker24, Symbol.Settings24 };
         for (int i = 0; i < tabs.Length; i++)
         {
             int n = i;
@@ -218,7 +211,7 @@ sealed partial class Studio
         previewScale.Child = stage;
         pad.Children.Add(previewScale);
         double grab = 0;
-        pad.MouseLeftButtonDown += (_, e) => { grab = e.GetPosition(pad).X; pad.CaptureMouse(); };
+        pad.MouseLeftButtonDown += (_, e) => { StopWindowPreview(); grab = e.GetPosition(pad).X; pad.CaptureMouse(); };
         pad.MouseLeftButtonUp += (_, _) => pad.ReleaseMouseCapture();
         pad.MouseMove += (_, e) =>
         {

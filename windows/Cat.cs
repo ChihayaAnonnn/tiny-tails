@@ -4,6 +4,35 @@ sealed class CatRig : AnimalRig
 {
     public override float MovementRate => 46;
     public override TailMotion CreateTailMotion() => new TailMotion(28, 19);
+    public override WindowProfile Window { get; } = new(Reach: 53, Height: 34, Spring: 36,
+        Stride: 52, Stance: .6f, Width: 8, Spread: 9);
+    protected override PawShape Forepaw => new(5.4f, 4, 2);
+
+    // Positive load drives the shoulders into the frame. Backing up, the hips
+    // sit lower, the chin rises and the forelegs straighten under tension.
+    protected override void BraceSide(ref Pose p, float phase, WindowPose contact)
+    {
+        float push = max(0, contact.Load), pull = max(0, -contact.Load);
+        float hit = contact.Impact, effort = abs(contact.Load);
+        float swing = sin(phase * 2 * PI) * contact.Step;
+        float bob = cos(phase * 4 * PI) * contact.Step;
+        float lean = 10 * push - 13 * pull + 5 * hit;
+        p.hip = new V3(-14 + 3 * push, 2 * swing, 26 - 5 * pull + 1.7f * bob);
+        p.chest = new V3(6 + lean, -2 * swing, 45 - 11 * push + 4 * pull + bob - 3 * hit);
+        p.head = new V3(9 + .8f * lean, -2 * swing, 71 - 8 * push + 5 * pull + bob - 5 * hit);
+        p.headPitch = .07f - .28f * push + .27f * pull - .11f * hit;
+        p.headRoll = .07f * swing;
+        p.headYaw = -.29f * contact.Side + .05f * swing;
+        p.earBack = .13f + .62f * effort + .17f * hit;
+        p.eyeOpen = 1 - .23f * effort - .55f * max(0, hit);
+        p.mouth = .38f * smooth((effort - .45f) * 2);
+        p.tailUp = .75f - .68f * push + .28f * pull + .17f * bob - .21f * hit;
+        p.tailSide = -.54f * swing;
+        p.tailCurl = .25f + .25f * pull;
+        p.squash = -.045f * hit;
+        p.hl = new V3(-16, 9, 5) + Window.Footfall(phase, 9) * contact.Step;
+        p.hr = new V3(-16, -9, 5) + Window.Footfall(phase + .5f, 9) * contact.Step;
+    }
 
     protected override void Walk(ref Pose p, float phase)
     {
@@ -76,8 +105,8 @@ sealed class CatRig : AnimalRig
         {
             var pad = i switch { 0 => p.fl, 1 => p.fr, 2 => p.hl, _ => p.hr };
             float side = i % 2 == 0 ? 1 : -1;
-            float fold = clamp01((pad.z - 5) / 11);
-            var toe = pad + new V3(4 - 2 * fold, 0, -3 * fold);
+            float fold = Forepaw.Fold(pad.z);
+            var toe = pad + Forepaw.Offset(fold, side);
             if (i < 2)
             {
                 // The shoulder blade slides over the ribs as the paw reaches.
@@ -85,7 +114,7 @@ sealed class CatRig : AnimalRig
                 var shoulder = p.chest + new V3(3 * reach, side * 6, -2 + 2 * fold);
                 var elbow = V3.Mix(shoulder, pad, .43f) + new V3(-4 - 3 * fold, side, 0);
                 var wrist = V3.Mix(shoulder, pad, .78f) + new V3(1 + 4 * fold, 0, .5f);
-                rig.JointedLeg(shoulder, elbow, wrist, pad, toe, true, 8, 6.4f, 4.7f, 5.9f, 5.4f);
+                rig.JointedLeg(shoulder, elbow, wrist, pad, toe, true, 8, 6.4f, 4.7f, 5.9f, Forepaw.Radius);
             }
             else
             {
