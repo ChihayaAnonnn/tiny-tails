@@ -19,7 +19,7 @@ enum Effects {
         case .leftPaw, .rightPaw, .bothPaws:
             let k = (t - 0.09) / 0.3
             guard k > 0, k < 1 else { break }
-            let p = CGPoint(x: CGFloat(f.paw.x), y: CGFloat(f.paw.y)), dir = CGFloat(a.heading)
+            let paw = f.paw(a.act), p = CGPoint(x: CGFloat(paw.x), y: CGFloat(paw.y)), dir = CGFloat(a.heading)
             let base = atan2(sin(dir) * 0.42, cos(dir))
             for i in -2...2 {
                 let g = base + CGFloat(i) * 0.5, r0 = 9 + 7 * k, r1 = r0 + 7 * (1 - k * 0.6)
@@ -71,11 +71,13 @@ enum Effects {
         }
         if bones {
             let cols = ["E8536B", "4FB3E0", "E8536B", "4FB3E0", "9A6BE8", "E5B437", "62D08C", "62D08C"]
-            for (i, b) in f.bones.enumerated() {
-                let col = NSColor(hex: cols[i % cols.count]), pts = b.map { CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)) }
+            func guide(_ b: [V2], _ colour: String) {
+                let col = NSColor(hex: colour), pts = b.map { CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)) }
                 line(c, pts, col, 1.3, halo: nil)
                 for p in pts { let r: CGFloat = 1.5; c.setFillColor(.white); c.fillEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r)); c.setStrokeColor(col.cgColor); c.setLineWidth(0.7); c.strokeEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r)) }
             }
+            for (i, b) in f.bones.enumerated() { guide(b, cols[i % cols.count]) }
+            if let cape = f.cape { guide(cape, "22B8C9") }
         }
     }
 

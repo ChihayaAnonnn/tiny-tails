@@ -1,4 +1,5 @@
 import AppKit
+import Metal
 import QuartzCore
 import SwiftUI
 import simd
@@ -13,6 +14,10 @@ enum SelfTest {
         func at(_ x: CGFloat, _ y: CGFloat) -> MouseSample { var m = MouseSample(); m.p = CGPoint(x: x, y: y); return m }
         func fresh() -> Follower { let f = Follower(); f.size = 0.72; f.jump(to: CGPoint(x: 500, y: 500)); _ = run(1.5, f) { _, _ in at(500, 500) }; return f }
 
+        rigTests { check($1, $0) }
+        motionTests { check($1, $0) }
+        frameTests { check($1, $0) }
+        studioTests { check($1, $0) }
         var f = fresh(); check("settles to idle", f.anim.act == .idle, f.anim.act.rawValue)
         let paw = projectGround(cos(f.anim.heading) * 33, sin(f.anim.heading) * 33)
         check("paws rest on the pointer", hypot(f.pos.x + CGFloat(paw.x) * 0.72 - 500, f.pos.y + CGFloat(paw.y) * 0.72 - 501) < 2)
@@ -75,11 +80,38 @@ enum SelfTest {
         check("one sound per volume change", cues(1) { _, i in var m = at(500, 500); m.volume = i == 1 ? 0.5 : nil; return m } == [.meow])
         check("hard shake sounds once", cues(1.6) { t, _ in at(500 + 150 * CGFloat(sin(t * 2 * .pi * 4)), 500) } == [.fall])
         check("moving and resting are silent", cues(60) { t, _ in at(500 + min(400, 300 * t), 500) }.isEmpty)
-        let broken = Sounds.shared.broken(); check("every sound file plays", broken.isEmpty, broken.joined(separator: " "))
+        let headless = CommandLine.arguments.contains("--headless")
+        if headless {
+            check("audio resources are bundled", Sounds.names.allSatisfy {
+                Bundle.main.url(forResource: $0, withExtension: "wav", subdirectory: "Sounds") != nil
+            })
+            check("language resources are bundled", Lang.english != nil)
+        } else {
+            let broken = Sounds.shared.broken()
+            check("every sound file plays", broken.isEmpty, broken.joined(separator: " "))
+        }
+        if !headless || MTLCreateSystemDefaultDevice() != nil {
+            check("Metal clears pixels outside the pet and draws its body", renderTest())
+        }
         for _ in 0..<200 { let r = Style.random(); if (try? JSONDecoder().decode(Style.self, from: JSONEncoder().encode(r))) != r { check("style round trip", false) } }
         f = fresh(); _ = run(0.6, f) { _, _ in at(900, 500) }; _ = run(1.5, f) { _, _ in at(900, 500) }
         check("turns back to face you", abs(wrapAngle(f.anim.heading + 0.8)) < 0.1, "\(f.anim.heading)")
-        if ProcessInfo.processInfo.environment["CATCURSOR_DIR"] != nil {
+        if Store.overrideFolder != nil {
+            check("fresh profile follows the pointer and starts muted", Model().mode == .pointer && !Model().sounds)
+            let defaults = Store.settings
+            defaults.set("future", forKey: "mode")
+            defaults.set(-1, forKey: "desktopFps")
+            defaults.set(10000, forKey: "previewFps")
+            let fallback = Model()
+            check("unknown mode and frame limits get safe defaults", fallback.mode == .pointer &&
+                  fallback.desktopFps == 60 && fallback.previewFps == 0)
+            fallback.mode = .autonomous; fallback.desktopFps = 90; fallback.previewFps = 144
+            fallback.recentColours = ["2A8AC7"]
+            let reopened = Model()
+            check("mode, frame limits and recent colours survive a reload", reopened.mode == .autonomous &&
+                  reopened.desktopFps == 90 && reopened.previewFps == 144 && reopened.recentColours == ["2A8AC7"])
+            fallback.mode = .pointer
+            check("imports old styles, pictures and languages only once", profileTest())
             let q = Model(), was = (q.sounds, q.soundVolume); q.sounds = false; q.soundVolume = 0.3
             check("sound settings are remembered", { let r = Model(); return !r.sounds && r.soundVolume == 0.3 }()); (q.sounds, q.soundVolume) = was
             let a = Model(); a.selected = "marmalade"; a.edit { $0.fur = "3366FF" }; a.edit { $0.name = "Blue" }
@@ -106,7 +138,7 @@ enum SelfTest {
             check("keeps only the good lines of a file", bits?.texts == ["tab.style": "Look", "menu.off.mac": "Uit"], "\(bits?.texts ?? [:])")
             check("refuses broken files", read("{") == nil && read("[]") == nil && read(#"{"texts":{"tab.style":"x"}}"#) == nil && read(#"{"language":"A","texts":{}}"#) == nil)
             check("the file to translate opens again", read(Lang.template())?.texts.count == en.texts.count && Lang.template().contains("My language"))
-            if ProcessInfo.processInfo.environment["CATCURSOR_DIR"] != nil {
+            if Store.overrideFolder != nil {
                 let u = Store.folder.appendingPathComponent("in.json"); try? #"{"language":"Nederlands","code":"nl","author":"../../An na","texts":{"tab.style":"Stijl"}}"#.write(to: u, atomically: true, encoding: .utf8)
                 let l = try? Lang.add(u), m = Model(); m.language = l?.id ?? ""
                 check("somebody's own language works", L("tab.style") == "Stijl" && L("tab.cursor") == "Cursor" && finds(["nl-BE"]) == l?.id, l?.id ?? "")
@@ -114,9 +146,11 @@ enum SelfTest {
                 check("the language is remembered", { _ = Model(); return Lang.now?.id == l?.id }()); let had = Lang.all.count; _ = try? Lang.add(u); check("adding it again replaces it", Lang.all.count == had)
                 try? FileManager.default.removeItem(at: Lang.folder); m.language = ""
                 check("yarn is the first design", m.look == .yarn); m.look = .parts; check("the chosen design is remembered", Model().look == .parts); m.look = .yarn
-                var gone = 0; let bar = NSStatusBar.system.statusItem(withLength: 24); var p: MenuPanel? = bar.button.map { MenuPanel(CatMenu(model: m, yarnOut: false, throwYarn: {}, customize: {}, quit: {}), under: $0) { gone += 1 } }
-                let z = p?.frame.size ?? .zero; check("the menu has a size and can take keys", z.width == 336 && z.height > 400 && z.height < 620 && p?.canBecomeKey == true, "\(z)")
-                p?.close(); p?.close(); check("the menu closes once", gone == 1, "\(gone)"); p = nil; NSStatusBar.system.removeStatusItem(bar)
+                if !headless {
+                    var gone = 0; let bar = NSStatusBar.system.statusItem(withLength: 24); var p: MenuPanel? = bar.button.map { MenuPanel(CatMenu(model: m, yarnOut: false, throwYarn: {}, customize: {}, quit: {}), under: $0) { gone += 1 } }
+                    let z = p?.frame.size ?? .zero; check("the menu has a size and can take keys", z.width == 336 && z.height > 400 && z.height < 620 && p?.canBecomeKey == true, "\(z)")
+                    p?.close(); p?.close(); check("the menu closes once", gone == 1, "\(gone)"); p = nil; NSStatusBar.system.removeStatusItem(bar)
+                }
             }
             Lang.use("en")
         }
@@ -125,8 +159,8 @@ enum SelfTest {
         let old = #"{"pattern":1,"name":"Old","accent":"E5B437","accessory":"collar","fluff":1,"outline":"FAFAF7","ears":1,"word":"MEOW!","head":1,"emoji":"🐸","pupil":"15181C","eye":"F2D24B","accessoryColor":"D8392F","animal":"cat","eyeSize":1,"outlineWidth":1,"fur2":"59626F","pupilSize":0.8,"inner":"C8A3A6","nose":true,"chub":1,"tail":1,"id":"OLD","fur":"8E97A3"}"#
         check("styles saved before heroes still open", (try? JSONDecoder().decode(Style.self, from: Data(old.utf8)))?.power == Power.none)
         for s in Style.builtins {
-            let p = Powers(), hero = s.power != .none; f = fresh(); var most = 0, slow = 0.0
-            func go(_ secs: Double, _ g: (Double, Int) -> MouseSample) { for i in 0..<Int(secs * 60) { f.step(1 / 60, g(Double(i) / 60, i)); let t = CACurrentMediaTime(); p.step(1 / 60, s.power, style: s, feet: f.pos, k: 0.72, act: f.anim.act, cue: f.cue, paw: f.pos); most = max(most, p.sparks(s, k: 0.72).count); slow = max(slow, CACurrentMediaTime() - t) } }
+            let p = Powers(), hero = s.power != .none; f = fresh(); f.anim.species = s.animal; var most = 0, slow = 0.0
+            func go(_ secs: Double, _ g: (Double, Int) -> MouseSample) { for i in 0..<Int(secs * 60) { f.step(1 / 60, g(Double(i) / 60, i)); let t = CACurrentMediaTime(); p.step(1 / 60, style: s, feet: f.pos, k: 0.72, anim: f.anim, cue: f.cue); most = max(most, p.sparks(s, k: 0.72).count); slow = max(slow, CACurrentMediaTime() - t) } }
             go(3) { t, _ in at(500 + 700 * sin(t * 4), 500 + 300 * cos(t * 5)) }; let trail = most
             most = 0; go(3) { _, _ in at(500, 500) }; most = 0; go(0.4) { _, i in var m = at(500, 500); m.leftClicks = i == 2 ? 1 : 0; return m }
             check("\(s.name): trail and tap", hero ? trail > 15 && most > 3 : trail == 0 && most == 0, "trail \(trail), tap \(most), slowest \(String(format: "%.2f", slow * 1000)) ms")
@@ -134,6 +168,60 @@ enum SelfTest {
             _ = trail
         }
         return ok
+    }
+
+    private static func renderTest() -> Bool {
+        let rect = CGRect(x: 0, y: 0, width: 240, height: 220)
+        let f = rigFrame(Animator(), Style.builtins[0])
+        guard let image = Renderer.shared.image(f, crop: rect, scale: 1),
+              let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return false }
+        func alpha(_ x: Int, _ y: Int) -> UInt8 { bytes[y * image.bytesPerRow + 4 * x + 3] }
+        return alpha(0, 0) == 0 && alpha(239, 219) == 0 && alpha(Int(f.head.x), 219 - Int(f.head.y)) > 240
+    }
+
+    private static func profileTest() -> Bool {
+        let files = FileManager.default
+        let root = Store.folder.appendingPathComponent(UUID().uuidString)
+        let old = root.appendingPathComponent("Cat Cursor")
+        let image = UUID().uuidString + ".png"
+        let names = ["styles.json", image, "Languages/example.json"]
+        defer { try? files.removeItem(at: root) }
+        do {
+            try files.createDirectory(at: old.appendingPathComponent("Languages"), withIntermediateDirectories: true)
+            for name in names + ["other.txt"] { try Data(name.utf8).write(to: old.appendingPathComponent(name)) }
+            let folder = try Store.profile(in: root)
+            try Data("changed".utf8).write(to: old.appendingPathComponent("styles.json"))
+            let again = try Store.profile(in: root)
+            return again == folder && !files.fileExists(atPath: folder.appendingPathComponent("other.txt").path) &&
+                names.allSatisfy { name in
+                    files.fileExists(atPath: old.appendingPathComponent(name).path) &&
+                        (try? Data(contentsOf: folder.appendingPathComponent(name))) == Data(name.utf8)
+                }
+        } catch { return false }
+    }
+
+    private static func studioTests(_ check: (Bool, String) -> Void) {
+        let stage = Stage(), style = Style.builtins[0]
+        stage.play(.bothPaws)
+        var count = 0
+        for _ in 0..<120 { if stage.step(1 / 60, style: style) == .bothPaws { count += 1 } }
+        check(count > 1, "short actions restart with the gesture cue")
+        stage.preview(.top, style: style)
+        stage.sync(Style.builtins[6], mode: .autonomous)
+        check(stage.demo?.edge == .top && stage.demo?.pet.anim.species == .fox, "changing animal keeps the preview edge")
+        stage.sync(style, mode: .pointer)
+        check(stage.demo == nil, "pointer mode stops the window preview")
+        stage.preview(.bottom, style: style)
+        stage.play(.run)
+        check(stage.demo == nil && stage.anim.act == .run, "an action exits window preview")
+        var colour = ColourDraft("FF0000")
+        colour.edit(0, "#05aaa1")
+        check(colour.hex == "05AAA1" && colour.valid, "accepts hex colours")
+        colour.edit(1, "300")
+        check(!colour.valid && colour.hex == "05AAA1", "invalid RGB keeps the last valid preview")
+        colour.edit(1, "255")
+        check(colour.valid && colour.withRecent(["ffaaa1", "111111", "invalid"]) == ["FFAAA1", "111111"],
+              "recent colours keep unique valid values")
     }
 
     /// Plays every reaction on screen with a scripted pointer, saving pictures of the overlay window only.

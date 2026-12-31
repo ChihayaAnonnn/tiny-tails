@@ -4,7 +4,7 @@
 
 挑一只桌面小伙伴陪着你的鼠标。可以是小猫、狐狸，也可以是一只跟着鼠标越跳越快的兔子。
 
-TinyTails 基于 [brocketdesign 的 Cat Cursor](https://github.com/brocketdesign/cat-cursor) 开发。Windows 版新增了兔子专属骨骼和跳跃动作，支持自适应渲染，并迁移到了 .NET 10。想体验这些改动，请按[Windows 构建说明](#在-windows-上构建)编译 TinyTails。
+TinyTails 基于 [brocketdesign 的 Cat Cursor](https://github.com/brocketdesign/cat-cursor) 开发。[Mac 版](#在-mac-上构建)和 [Windows 版](#在-windows-上构建)都支持指针跟随、自主漫游、推拉窗口、五种动物的专属步态和自适应渲染。下方的原版下载不包含这些更新。
 
 ![小动物们边跑边说话](docs/demo.gif)
 
@@ -81,7 +81,13 @@ TinyTails 基于 [brocketdesign 的 Cat Cursor](https://github.com/brocketdesign
 
 ## 自行构建
 
-在 Mac 上运行 `./build.sh`，脚本会构建应用、打包成 ZIP 文件，并将应用安装到 `~/Applications`。只需安装 Xcode 命令行工具。
+### 在 Mac 上构建
+
+需要 macOS 14 或更高版本及 Xcode 命令行工具。运行 `./build.sh --no-install` 会重新生成 `build/`，包含支持 Apple 芯片和 Intel 的 `TinyTails.app` 及 `TinyTails.zip`。用 `open build/TinyTails.app` 启动。省略 `--no-install` 会安装到 `~/Applications`。
+
+在 Studio 右上方或菜单栏选择 **自主模式**，拖动其他应用的普通窗口。宠物会追赶并贴住窗口边缘，松手后继续漫游。短距离拖动可能在宠物追上前就结束。贴纸只会漫游。窗口检测仅读取窗口位置和大小等信息，不读取窗口内容，也不会移动其他应用的窗口。
+
+在 **设置** 中可以预览三种推拉动作、选择玩具、调节音量，并分别设置桌面和预览帧率。新用户默认静音。英雄的双爪招式可用鼠标中键或 Studio 里的 **双爪** 触发。
 
 | 文件 | 功能 |
 |---|---|
@@ -112,7 +118,9 @@ dotnet publish windows -c Release -r win-x64 --self-contained false -p:PublishSi
 
 ### Mac 版的样式、测试与素材
 
-在 Mac 上，自定义样式保存在 `~/Library/Application Support/Cat Cursor/styles.json`。运行 `CATCURSOR_DIR=$(mktemp -d) "build/Cat Cursor.app/Contents/MacOS/CatCursor" --logictest` 可以在不移动鼠标指针的情况下执行测试。
+首次启动会从 Cat Cursor 导入偏好设置、样式、图片和语言，保留原始文件。TinyTails 的自定义样式保存在 `~/Library/Application Support/TinyTails/styles.json`。添加 `--frame-trace` 启动参数后，会在同一目录生成 `frames.csv`，记录桌宠绘制提交前的 CPU 耗时和可用的 Metal GPU 耗时。
+
+运行 `./build.sh --test` 会重新构建通用二进制文件并在临时配置中执行无界面测试。在有桌面环境的 Mac 上，先运行 `./build.sh --no-install`，再运行 `TINYTAILS_DIR=$(mktemp -d) build/TinyTails.app/Contents/MacOS/TinyTails --logictest`，可同时检查菜单和音频播放。
 
 `promo/` 目录中的工具用于生成演示视频和图片，`promo/sound.py` 用于制作所有音效和音乐。
 

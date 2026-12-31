@@ -5,8 +5,8 @@ import QuartzCore
 private let shaderSource = """
 #include <metal_stdlib>
 using namespace metal;
-struct Prim { float4 a, b, sh, up, info; };
-struct U { float4 view, headC, headF, headL, headU, fur, fur2, eye, pupil, outline, line, inner, acc, p1, p2, p3; };
+struct Prim { float4 a, b, sh, up, info, box, footprint; };
+struct U { float4 view, headC, headF, headL, headU, fur, fur2, eye, pupil, outline, line, inner, acc, p1, p2, p3, shadow; };
 struct V { float4 pos [[position]]; };
 vertex V vs(uint i [[vertex_id]]) { float2 p = float2((i << 1) & 2, i & 2); V o; o.pos = float4(p * 2 - 1, 0, 1); return o; }
 
@@ -25,15 +25,45 @@ static float smin(float a, float b, float k) { if (k < .01) return min(a, b); fl
 static float cover(float d, float aa) { return clamp(.5 - d / aa, 0.0, 1.0); }
 static float hash(float2 p) { return fract(sin(dot(p, float2(41.3, 289.1))) * 43758.5); }
 
-static float4 shade(float2 at, constant U &u, constant Prim *pr) {
+// The ground shadow is much narrower than the full silhouette. Only exposed
+// ground needs a second pass over the bones. Preserve the smooth union order.
+static float ground(float2 p, int n, constant U &u, constant Prim *pr) {
+    float S = 1e3, contact = 1e3;
+    float2 gy = float2(1, 2.1);
+    for (int i = 0; i < n; i++) {
+        // Beyond S + 6 the smooth minimum cannot change. Contact fades out at 8.
+        if (any(float4(-p * gy, p * gy) > pr[i].footprint + (max(8.0, S + 6) + .05))) continue;
+        constant Prim &q = pr[i];
+        float ds = cone(p * gy, q.sh.xy * gy, q.sh.zw * gy, q.a.w * .85, q.b.w * .85);
+        S = smin(S, ds, 6);
+        if (int(q.info.x) == 7) contact = min(contact, ds);
+    }
+    return u.p3.x * (.85 * (1 - smoothstep(-12.0, 9.0, S)) + .75 * (1 - smoothstep(-5.0, 8.0, contact)));
+}
+
+static float4 shade(float2 at, constant U &u, constant Prim *pr, bool center, thread uint4 &candidates) {
     float s = u.view.x, aa = 1.3 / s;
     float2 p = float2(at.x, u.view.y - at.y) / s;
     int n = int(u.view.z);
-    float D = 1e3, best = -1e4, nearest = 1e3, S = 1e3, dh = 1e3, headZ = -1e4, dl = 1e3, legZ = -1e4;
-    float dEar = 1e3, dEar2 = 1e3, contact = 1e3; int win = 0, near = 0; float wt = 0, nt = 0; float3 nrm = float3(0, 0, 1);
+    float D = 1e3, best = -1e4, nearest = 1e3, dh = 1e3, headZ = -1e4, dl = 1e3, legZ = -1e4;
+    float dEar = 1e3, dEar2 = 1e3; int win = 0, near = 0; float wt = 0, nt = 0; float3 nrm = float3(0, 0, 1);
+    // A signed distance, the minimum and its smooth version can each vary
+    // by at most the sample displacement. Reserve twice the furthest tap's
+    // radius (0.396 pixels) plus a rounding margin for comparing two fields.
+    float margin = .8 / s + .05;
     for (int i = 0; i < n; i++) {
         constant Prim &q = pr[i];
+        uint bit = 1u << (i & 31);
+        // Keep the closest bone, all contributors to the smooth silhouette,
+        // and the extra range used for leg and head creases.
+        float limit = max(max(nearest, D + q.up.w), max(2.0, 1 + aa * .5)) + margin;
+        if (center) {
+            if (any(float4(-p, p) > q.box + limit)) continue;
+        } else {
+            if ((candidates[i >> 5] & bit) == 0) continue;
+        }
         float d = cone(p, q.a.xy, q.b.xy, q.a.w, q.b.w);
+        if (center && d <= limit) candidates[i >> 5] |= bit;
         D = smin(D, d, q.up.w);
         float2 ba = q.b.xy - q.a.xy; float t = clamp(dot(p - q.a.xy, ba) / max(dot(ba, ba), 1e-3), 0.0, 1.0);
         float r = mix(q.a.w, q.b.w, t), z = mix(q.a.z, q.b.z, t);
@@ -47,10 +77,14 @@ static float4 shade(float2 at, constant U &u, constant Prim *pr) {
         if (part == 2) { if (d < dh) { dh = d; headZ = z; } }
         if ((part == 4 || part == 6) && d > 0 && d < dl) { dl = d; legZ = z; }
         if (part == 8) { if (q.info.w > 0) dEar = min(dEar, d); else dEar2 = min(dEar2, d); }
-        // The shadow lies on the ground, so it is as squashed as the ground is.
-        float2 gy = float2(1, 2.1); float ds = cone(p * gy, q.sh.xy * gy, q.sh.zw * gy, q.a.w * .85, q.b.w * .85);
-        S = smin(S, ds, 6); if (part == 7) contact = min(contact, ds);
     }
+    float inside = cover(D, aa), ow = u.p1.y, rim = cover(D - ow, aa);
+    float shadow = 0;
+    if (rim < 1 && all(p >= u.shadow.xy) && all(p <= u.shadow.zw)) shadow = ground(p, n, u, pr);
+    float halo = .10 * (1 - smoothstep(ow, ow + 3.5, D));
+    float4 background = float4(0, 0, 0, max(shadow, halo));
+    background = background * (1 - rim) + float4(u.outline.rgb, 1) * rim;
+    if (inside == 0) return background;
     if (best < -9e3) { win = near; wt = nt; }
     constant Prim &w = pr[win];
     int part = int(w.info.x), pat = int(u.p1.x);
@@ -79,7 +113,7 @@ static float4 shade(float2 at, constant U &u, constant Prim *pr) {
             if (part == 1) m = smoothstep(.0, .1, -dorsal - .15);
             if (part == 7) m = 1;
             if (part == 4 || part == 6) m = smoothstep(.72, .76, T);
-            if (part == 9) m = smoothstep(.74, .76, T);
+            if (part == 9) m = u.p3.z == 1 ? smoothstep(.61, .64, T) : smoothstep(.74, .76, T);
             if (part == 2 && hh > 0 && f > 0) m = max(smoothstep(.0, .06, .50 - length(float2(l * .95, uu + .52))), smoothstep(0.0, .03, .10 - abs(l) - max(0.0, uu) * .12) * step(uu, .7) * step(-.5, uu) * (u.p3.z == 1 ? 0.0 : 1.0));
             if (part == 12) m = step(dorsal, .25);
         } else if (pat == 3) {
@@ -104,7 +138,7 @@ static float4 shade(float2 at, constant U &u, constant Prim *pr) {
             if (part <= 1 || (part >= 3 && part <= 7)) m = 1;
             if (part == 2 && hh > 0 && f > 0) {
                 float se = aa / u.headC.w;
-                if (pat == 6) m = cover(max(abs(uu - .03) - .27 + .10 * abs(l) - .05 * smoothstep(.12, .0, abs(l)), abs(l) - .93), se * 1.5);   // eye mask
+                if (pat == 6) m = cover(max(abs(uu - .03) - .27 + .10 * abs(l) - .05 * (1 - smoothstep(.0, .12, abs(l))), abs(l) - .93), se * 1.5);   // eye mask
                 else m = 1 - cover(length(float2(l * .92, uu + .62)) - .46, se * 1.5);                       // hood, open around the mouth
             } else if (part == 2 && pat == 7) m = 1;
             if (part == 2 && pat == 6 && hh > 0 && f <= 0) m = 1 - smoothstep(.08, .12, abs(uu - .03));       // the mask's band goes round
@@ -115,8 +149,18 @@ static float4 shade(float2 at, constant U &u, constant Prim *pr) {
             float ac = part == 7 ? 1.0 : (part == 4 || part == 6) ? smoothstep(.70, .74, T) : part == 0 ? 1 - smoothstep(.055, .075, abs(T - .30)) : 0.0;
             col = mix(col, u.acc.rgb, ac);
         }
-        if (u.p3.z == 1 && part == 7 && pat < 6) col = u.inner.rgb;                       // fox socks
+        if (u.p3.z == 1 && pat < 6) {                                          // fox socks
+            if (part == 7) col = u.inner.rgb;
+            if (part == 4 || part == 6) col = mix(col, u.inner.rgb, smoothstep(.64, .71, T));
+        }
         if (u.p3.z == 3 && part == 12) col = u.fur2.rgb;                       // bear muzzle
+        if (u.p3.z == 3 && pat < 6) {                                        // bear paws
+            float pad = part == 7 ? 1.0 : (part == 4 || part == 6) ? smoothstep(.68, .91, T) : 0.0;
+            col = mix(col, u.fur2.rgb, .32 * pad);
+        }
+        // Separate the far pair of legs even where the fur is a solid colour.
+        if (part >= 3 && part <= 7) col *= 1 + .17 * min(w.info.w, 0.0);
+        if (u.p3.z == 4 && part == 8 && pat == 6) col = u.inner.rgb;           // floppy ears outside the mask
         if (part == 8 && u.p3.z != 4) {                                        // inside of the ear
             float d = w.info.w > 0 ? dEar : dEar2, low = u.p3.z == 3 ? 1.0 : smoothstep(.12, .5, T);
             col = mix(col, u.inner.rgb, cover(d + 2.9, aa * 2) * smoothstep(.15, .4, vF.z) * low);
@@ -182,19 +226,18 @@ static float4 shade(float2 at, constant U &u, constant Prim *pr) {
         col = mix(col, nc, cover((length(g / float2(w2, h2)) - 1) * h2, aa / u.headC.w));
     }
 
-    float inside = cover(D, aa), ow = u.p1.y, rim = cover(D - ow, aa);
-    float shadow = u.p3.x * (.85 * smoothstep(9.0, -12.0, S) + .75 * smoothstep(8.0, -5.0, contact));
-    float halo = .10 * smoothstep(ow + 3.5, ow, D);                             // keeps the white edge readable on white pages
-    float4 c = float4(0, 0, 0, max(shadow, halo));
-    c = c * (1 - rim) + float4(u.outline.rgb, 1) * rim;
-    c = c * (1 - inside) + float4(col, 1) * inside;
-    return c;
+    return background * (1 - inside) + float4(col, 1) * inside;
 }
 // Coat markings have hard edges, so pixels where the colour changes are drawn from four samples.
 fragment float4 fs(V in [[stage_in]], constant U &u [[buffer(0)]], constant Prim *pr [[buffer(1)]]) {
-    float4 c = shade(in.pos.xy, u, pr); float3 e = fwidth(c.rgb);
+    uint4 candidates = uint4(0);
+    float4 c = shade(in.pos.xy, u, pr, true, candidates);
+    float3 e = fwidth(c.rgb);
     if (max(e.x, max(e.y, e.z)) < .06) return c;
-    return (shade(in.pos.xy + float2(-.125, -.375), u, pr) + shade(in.pos.xy + float2(.375, -.125), u, pr) + shade(in.pos.xy + float2(-.375, .125), u, pr) + shade(in.pos.xy + float2(.125, .375), u, pr)) * .25;
+    return (shade(in.pos.xy + float2(-.125, -.375), u, pr, false, candidates) +
+            shade(in.pos.xy + float2(.375, -.125), u, pr, false, candidates) +
+            shade(in.pos.xy + float2(-.375, .125), u, pr, false, candidates) +
+            shade(in.pos.xy + float2(.125, .375), u, pr, false, candidates)) * .25;
 }
 """
 
@@ -220,29 +263,36 @@ final class Renderer {
         guard let cb = queue.makeCommandBuffer() else { return nil }
         let rp = MTLRenderPassDescriptor()
         rp.colorAttachments[0].texture = tex; rp.colorAttachments[0].loadAction = .clear; rp.colorAttachments[0].storeAction = .store
+        rp.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         guard let e = cb.makeRenderCommandEncoder(descriptor: rp) else { return nil }
-        var u = f.u, prims = f.prims
-        u.view.x = scale; u.view.y = Float(tex.height)
-        if offset != V2() {
-            for i in prims.indices {
-                prims[i].a.x -= offset.x; prims[i].a.y -= offset.y; prims[i].b.x -= offset.x; prims[i].b.y -= offset.y
-                prims[i].sh -= SIMD4(offset.x, offset.y, offset.x, offset.y)
+        let bounds = RigBounds(f, width: tex.width, height: tex.height, scale: scale, offset: offset)
+        // Clear the whole drawable even when this pose covers only part of the previous one.
+        if bounds.width > 0 && bounds.height > 0 {
+            var u = f.u
+            u.view.x = scale; u.view.y = Float(tex.height); u.view.z = Float(bounds.prims.count)
+            u.headC.x -= offset.x; u.headC.y -= offset.y; u.shadow = bounds.shadow
+            e.setScissorRect(MTLScissorRect(x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height))
+            e.setRenderPipelineState(pipe)
+            e.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
+            let bytes = MemoryLayout<BoundedPrim>.stride * bounds.prims.count
+            guard let buf = device.makeBuffer(bytes: bounds.prims, length: bytes, options: .storageModeShared) else {
+                e.endEncoding()
+                return nil
             }
-            u.headC.x -= offset.x; u.headC.y -= offset.y
+            e.setFragmentBuffer(buf, offset: 0, index: 1)
+            e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         }
-        e.setRenderPipelineState(pipe)
-        e.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
-        let buf = device.makeBuffer(bytes: prims, length: MemoryLayout<Prim>.stride * prims.count, options: .storageModeShared)
-        e.setFragmentBuffer(buf, offset: 0, index: 1)
-        e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         e.endEncoding()
         return cb
     }
 
-    func draw(_ f: RigFrame, in layer: CAMetalLayer) {
+    func draw(_ f: RigFrame, in layer: CAMetalLayer, trace: FrameTrace?, start: Double) -> Bool {
         guard layer.drawableSize.width > 1, let dr = layer.nextDrawable(),
-              let cb = encode(f, to: dr.texture, scale: Float(layer.drawableSize.width) / canvasW) else { return }
-        cb.present(dr); cb.commit()
+              let cb = encode(f, to: dr.texture, scale: Float(layer.drawableSize.width) / canvasW) else { return false }
+        cb.present(dr)
+        trace?.record(start, path: "metal", buffer: cb)
+        cb.commit()
+        return true
     }
 
     /// Still picture. `crop` is in canvas units (origin bottom left).

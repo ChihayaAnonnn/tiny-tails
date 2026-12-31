@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 
 /// One frame of mouse state. The live app reads it from the system; the self-test feeds a script.
 struct MouseSample {
@@ -10,17 +10,22 @@ struct MouseSample {
     var busy = false, small = false, typed = false
 }
 
-/// Decides what the cat does and where it stands. Position is the cat's feet, in screen points.
-final class Follower {
+/// Both modes animate in AppKit screen points. Each controller owns its animation,
+/// while the overlay, powers and frame clock can operate on either controller.
+class PetController {
     let anim = Animator()
     var pos = CGPoint(x: 400, y: 400)
     var size: CGFloat = 1                 // points per rig unit
     var allowSleep = true
     var toy = Plaything.none              // what it plays with when nothing happens
-    private(set) var shrink: CGFloat = 1
-    private(set) var idle: Double = 0
+    var shrink: CGFloat = 1
+    var idle: Double = 0
+    var cue: Act?                         // set for the one frame where a move with a sound begins
+}
+
+/// Decides how the pet follows and responds to pointer input.
+final class Follower: PetController {
     private(set) var gap: CGFloat = 0
-    private(set) var cue: Act?            // set for the one frame where a move with a sound begins
     private var last: CGPoint?
     private var trail: CGPoint?           // dragged behind the pointer like a leash, so the cat faces where it is going
     private var velocity = 0.0
@@ -133,9 +138,9 @@ final class Follower {
         else if idle > 6 { if idle > nextStretch { nextStretch = idle + .random(in: 14...24); anim.play(.stretch, restart: true) } else { anim.play(.sit) } }
         else { anim.play(.idle) }
 
-        anim.gait = anim.act == .run ? Float(min(3.4, max(2, unit / 120))) : Float(min(2.6, max(1.1, unit / 55)))
+        anim.gait = anim.act == .run ? Float(min(3.4, max(2, unit / 120))) : Animator.walkGait(unit)
         if m.scroll != 0 { anim.rollSpeed = max(4, min(16, Float(abs(m.scroll)) * 1.1 + 4)) * (m.scroll > 0 ? -1 : 1) }
         anim.step(Float(dt))
     }
-    func jump(to p: CGPoint) { pos = p; last = p }
+    func jump(to p: CGPoint) { pos = p; last = p; trail = nil }
 }

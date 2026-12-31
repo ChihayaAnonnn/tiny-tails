@@ -68,6 +68,9 @@ enum Lang {
 /// The text for a key in the chosen language, or in English. "key.mac" wins over "key", for words that differ between Mac and Windows.
 func L(_ key: String, _ fill: [String: String] = [:]) -> String {
     let n = Lang.now?.texts ?? [:], e = Lang.english?.texts ?? [:]
-    let s = n[key + ".mac"] ?? n[key] ?? e[key + ".mac"] ?? e[key] ?? key
+    var s = n[key + ".mac"] ?? n[key] ?? e[key + ".mac"] ?? e[key] ?? key
+    if ["menu.quit", "menu.hide", "error.stopped"].contains(key) {
+        s = s.replacingOccurrences(of: "Cat Cursor", with: "TinyTails")
+    }
     return fill.isEmpty ? s : s.replacing(#/\{([a-z]+)\}/#) { m in fill[String(m.output.1)] ?? String(m.output.0) }
 }

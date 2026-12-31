@@ -4,7 +4,7 @@
 
 Pick a desktop companion to follow your pointer. Try a cat, a fox, or a rabbit that hops faster as you move the mouse.
 
-TinyTails builds on [Cat Cursor by brocketdesign](https://github.com/brocketdesign/cat-cursor). The Windows version adds a dedicated rabbit rig, adaptive rendering and a .NET 10 build. [Build TinyTails for Windows](#build-on-windows) to try these changes.
+TinyTails builds on [Cat Cursor by brocketdesign](https://github.com/brocketdesign/cat-cursor). Build for [Mac](#build-on-mac) or [Windows](#build-on-windows) to try pointer following, autonomous roaming, window interactions, five species-specific gaits and adaptive rendering. The original downloads below predate these updates.
 
 ![Characters running and talking](docs/demo.gif)
 
@@ -81,7 +81,13 @@ The settings come in two designs, red yarn and golden cat parts. Switch between 
 
 ## Build it yourself
 
-`./build.sh` builds the app, zips it and installs it in `~/Applications`. It needs Xcode's command line tools and nothing else.
+### Build on Mac
+
+On macOS 14 or later with Xcode Command Line Tools installed, run `./build.sh --no-install`. This recreates `build/` with a universal `TinyTails.app` for Apple Silicon and Intel, plus `TinyTails.zip`. Launch with `open build/TinyTails.app`. Omit `--no-install` to install in `~/Applications`.
+
+Select **Autonomous** in Studio or the menu bar, then drag another app’s window. Your pet runs up, grips the edge and lets go when you release it. Short drags may end before it catches up. Stickers only roam. TinyTails reads window geometry and other metadata. It never captures the contents or moves another app’s window.
+
+Open **Settings** to preview three window interactions, choose a toy, adjust volume and set separate desktop and preview frame limits. Sound starts muted for new users. Trigger a hero’s signature move with the middle mouse button or **Both paws** in Studio.
 
 | File | What's in it |
 |---|---|
@@ -110,7 +116,11 @@ On first launch, TinyTails copies settings, custom styles, pictures and added la
 
 `windows/out/TinyTails.exe` needs the .NET 10 Desktop Runtime. For a larger standalone file, replace `--self-contained false` with `--self-contained true -p:IncludeNativeLibrariesForSelfExtract=true`.
 
-On a Mac, your own styles are saved in `~/Library/Application Support/Cat Cursor/styles.json`. `CATCURSOR_DIR=$(mktemp -d) "build/Cat Cursor.app/Contents/MacOS/CatCursor" --logictest` runs the checks without moving your pointer. `promo/` draws the video and pictures, and `promo/sound.py` makes every sound and the music.
+On first launch, TinyTails imports Cat Cursor preferences, styles, pictures and languages, preserving the originals. Custom styles are saved in `~/Library/Application Support/TinyTails/styles.json`. Launch with `--frame-trace` to write CPU time before submission and available Metal GPU timings to `frames.csv` in the same folder.
+
+Run `./build.sh --test` to rebuild the universal binary and run headless checks in a temporary profile. On a Mac with a desktop, run `./build.sh --no-install` followed by `TINYTAILS_DIR=$(mktemp -d) build/TinyTails.app/Contents/MacOS/TinyTails --logictest` to include menu and audio playback checks.
+
+`promo/` draws the video and pictures, and `promo/sound.py` makes every sound and the music.
 
 ## Credits
 

@@ -2,10 +2,16 @@ import AppKit
 import Combine
 import ServiceManagement
 
+enum PetMode: String, CaseIterable { case pointer, autonomous }
+
 final class Model: ObservableObject {
-    /// Tests set CATCURSOR_DIR and get their own settings, so they never touch the real ones.
-    private let d = ProcessInfo.processInfo.environment["CATCURSOR_DIR"] == nil ? UserDefaults.standard : UserDefaults(suiteName: "local.catcursor.test")!
+    private let d = Store.settings
     private let file = Store.folder.appendingPathComponent("styles.json")
+    let stats = FrameStats()
+    @Published var mode: PetMode { didSet { d.set(mode.rawValue, forKey: "mode") } }
+    @Published var desktopFps: Int { didSet { d.set(desktopFps, forKey: "desktopFps") } }
+    @Published var previewFps: Int { didSet { d.set(previewFps, forKey: "previewFps") } }
+    @Published var recentColours: [String] { didSet { d.set(recentColours, forKey: "recentColours") } }
     @Published var custom: [Style] = [] { didSet { scheduleSave() } }
     @Published var selected: String { didSet { d.set(selected, forKey: "selected"); changed() } }
     @Published var enabled: Bool { didSet { d.set(enabled, forKey: "enabled"); onToggle?(enabled) } }
@@ -15,7 +21,12 @@ final class Model: ObservableObject {
     @Published var showDot: Bool { didSet { d.set(showDot, forKey: "showDot") } }
     @Published var hideTyping: Bool { didSet { d.set(hideTyping, forKey: "hideTyping") } }
     @Published var naps: Bool { didSet { d.set(naps, forKey: "naps") } }
-    @Published var sounds: Bool { didSet { d.set(sounds, forKey: "sounds") } }
+    @Published var sounds: Bool {
+        didSet {
+            d.set(sounds, forKey: "sounds")
+            if oldValue && !sounds { Sounds.shared.stop() }
+        }
+    }
     @Published var soundVolume: Double { didSet { d.set(soundVolume, forKey: "soundVolume") } }
     @Published var language: String { didSet { d.set(language, forKey: "language"); Lang.use(language); onLanguage?() } }     // "" follows the computer
     @Published var look: Look { didSet { d.set(look.rawValue, forKey: "look"); Look.now = look; onLook?() } }
@@ -25,11 +36,16 @@ final class Model: ObservableObject {
     private var saving: DispatchWorkItem?
 
     init() {
-        d.register(defaults: ["selected": "midnight", "enabled": true, "size": 72, "opacity": 1, "hidePointer": true, "showDot": true, "hideTyping": true, "naps": true, "sounds": true, "soundVolume": 0.5])
+        d.register(defaults: ["selected": "midnight", "enabled": true, "size": 72, "opacity": 1, "hidePointer": true, "showDot": true, "hideTyping": true, "naps": true, "sounds": false, "soundVolume": 0.5])
+        mode = PetMode(rawValue: d.string(forKey: "mode") ?? "") ?? .pointer
+        let desktop = d.integer(forKey: "desktopFps"), preview = d.integer(forKey: "previewFps")
+        desktopFps = FrameClock.limits.contains(desktop) ? desktop : FrameClock.defaultDesktop
+        previewFps = FrameClock.limits.contains(preview) ? preview : FrameClock.followDisplay
+        recentColours = (d.stringArray(forKey: "recentColours") ?? []).filter { $0.count == 6 && UInt32($0, radix: 16) != nil }
         selected = d.string(forKey: "selected") ?? "midnight"; enabled = d.bool(forKey: "enabled")
-        size = d.double(forKey: "size"); opacity = d.double(forKey: "opacity")
+        size = min(150, max(36, d.double(forKey: "size"))); opacity = min(1, max(0.3, d.double(forKey: "opacity")))
         hidePointer = d.bool(forKey: "hidePointer"); showDot = d.bool(forKey: "showDot"); hideTyping = d.bool(forKey: "hideTyping"); naps = d.bool(forKey: "naps")
-        sounds = d.bool(forKey: "sounds"); soundVolume = d.double(forKey: "soundVolume")
+        sounds = d.bool(forKey: "sounds"); soundVolume = min(1, max(0.05, d.double(forKey: "soundVolume")))
         look = Look(rawValue: d.string(forKey: "look") ?? "") ?? .yarn; toy = Plaything(rawValue: d.string(forKey: "toy") ?? "") ?? .yarn
         language = d.string(forKey: "language") ?? ""; Lang.use(language); Look.now = look
         if let x = try? Data(contentsOf: file) {

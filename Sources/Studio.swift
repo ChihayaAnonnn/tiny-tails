@@ -1,76 +1,13 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct Pill: ButtonStyle {
     let look: Look
-    var on = false, fill: Color? = nil
+    var fill: Color? = nil
     func makeBody(configuration c: Configuration) -> some View {
-        c.label.font(.system(size: 12, weight: on ? .semibold : .medium)).lineLimit(1).fixedSize()
+        c.label.font(.system(size: 12, weight: .medium)).lineLimit(1).fixedSize()
             .padding(.horizontal, 12).frame(height: 28)
-            .background(Capsule().fill(on ? look.accent : (fill ?? look.card))).overlay(Capsule().fill(.black.opacity(c.isPressed ? 0.12 : 0)))
-            .foregroundStyle(on ? look.ink : .black).contentShape(Capsule())
-    }
-}
-
-/// Drives the big preview.
-final class Stage: ObservableObject {
-    let anim = Animator()
-    @Published var act = Act.idle
-    @Published var bones = false
-    var cue: Act?
-    var toys = Plaything.yarn
-    static weak var shown: Stage?          // for filming the window
-    init() { Stage.shown = self }
-    var gait: Float { act == .run ? 2.7 : 1.5 }
-    func play(_ a: Act) { act = a; cue = a; if a == .play { anim.toys = toys };  anim.play(a, restart: true) }
-}
-
-struct StageView: NSViewRepresentable {
-    let stage: Stage, model: Model
-    final class Host: NSView {
-        let cat = CatView(frame: .zero), sparks = SparkView(frame: .zero), powers = Powers(); var lit = false, link: CADisplayLink?, last: CFTimeInterval = 0, stage: Stage!, model: Model!
-        override init(frame: NSRect) { super.init(frame: frame); addSubview(sparks); addSubview(cat) }
-        required init?(coder: NSCoder) { fatalError() }
-        override func layout() { super.layout(); cat.frame = bounds; sparks.frame = bounds }
-        override func viewDidMoveToWindow() {
-            link?.invalidate(); link = nil
-            if window != nil { link = displayLink(target: self, selector: #selector(tick(_:))); link?.add(to: .main, forMode: .common) }
-        }
-        override func mouseDragged(with e: NSEvent) { stage.anim.heading = wrapAngle(stage.anim.heading + Float(e.deltaX) * 0.014) }
-        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-        override var mouseDownCanMoveWindow: Bool { false }
-        @objc func tick(_ l: CADisplayLink) {
-            let dt = last == 0 ? 1 / 60.0 : min(0.05, l.timestamp - last); last = l.timestamp
-            stage.anim.gait = stage.gait
-            if stage.anim.finished { stage.anim.play(stage.act, restart: true) }
-            stage.anim.step(Float(dt)); cat.render(stage.anim, model.current, bones: stage.bones)
-            // The preview runs on the spot, so its trail is carried backwards instead.
-            let s = model.current, a = stage.anim, k = bounds.width / CGFloat(canvasW), h = CGFloat(a.heading), v: CGFloat = a.act == .run ? 420 : 0, feet = CGPoint(x: 120 * k, y: 58 * k)
-            powers.step(dt, s.animal == .picture ? .none : s.power, style: s, feet: feet, k: k, act: a.act, cue: stage.cue, paw: CGPoint(x: feet.x + cos(h) * 33 * k, y: feet.y + sin(h) * 14 * k), drift: CGVector(dx: -cos(h) * v * k, dy: -sin(h) * v * 0.42 * k)); stage.cue = nil
-            if !powers.empty || lit { lit = !powers.empty; sparks.show(powers.sparks(s, k: k), bounds) }
-        }
-    }
-    func makeNSView(context: Context) -> Host { let h = Host(frame: .zero); h.stage = stage; h.model = model; return h }
-    func updateNSView(_ v: Host, context: Context) {}
-}
-
-/// Left-aligned rows that wrap.
-struct Flow: Layout {
-    var gap: CGFloat = 6
-    private func place(_ w: CGFloat, _ s: Subviews) -> (CGSize, [CGRect]) {
-        var rows: [[(Int, CGSize)]] = [[]], x: CGFloat = 0
-        for (i, v) in s.enumerated() { let z = v.sizeThatFits(.unspecified); if x + z.width > w, x > 0 { rows.append([]); x = 0 }; rows[rows.count - 1].append((i, z)); x += z.width + gap }
-        var out = [CGRect](repeating: .zero, count: s.count), y: CGFloat = 0
-        for r in rows {
-            let total = r.reduce(0) { $0 + $1.1.width } + gap * CGFloat(max(0, r.count - 1)); var px = (w - total) / 2; let h = r.map(\.1.height).max() ?? 0
-            for (i, z) in r { out[i] = CGRect(x: px, y: y, width: z.width, height: z.height); px += z.width + gap }
-            y += h + gap
-        }
-        return (CGSize(width: w, height: max(0, y - gap)), out)
-    }
-    func sizeThatFits(proposal p: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { place(p.width ?? 480, subviews).0 }
-    func placeSubviews(in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for (i, r) in place(b.width, subviews).1.enumerated() { subviews[i].place(at: CGPoint(x: b.minX + r.minX, y: b.minY + r.minY), proposal: .init(r.size)) }
+            .background(Capsule().fill(fill ?? look.card)).overlay(Capsule().fill(.black.opacity(c.isPressed ? 0.12 : 0)))
+            .foregroundStyle(.black).contentShape(Capsule())
     }
 }
 
@@ -81,7 +18,7 @@ enum Thumbs {
         if cache.count > 220 { cache.removeAll() }
         let i = draw(s, side); cache[key] = i; return i
     }
-    private static func draw(_ s: Style, _ side: CGFloat) -> NSImage {
+    static func draw(_ s: Style, _ side: CGFloat) -> NSImage {
         let crop = s.animal == .picture ? CGRect(x: 52, y: 40, width: 136, height: 136) : CGRect(x: 52, y: 38, width: 142, height: 142)
         return Still.image(s, heading: -2.2, scale: 2 * side / crop.width, crop: crop).map { NSImage(cgImage: $0, size: NSSize(width: side, height: side)) } ?? NSImage()
     }
@@ -95,41 +32,105 @@ struct Studio: View {
     @State private var speaking = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Image(nsImage: Still.badge(model.current, px: 72, look: model.look).map { NSImage(cgImage: $0, size: NSSize(width: 36, height: 36)) } ?? NSImage()).accessibilityHidden(true)
-                Text("Cat Cursor").font(.system(size: 17, weight: .bold))
-                Spacer()
-                looks; languages
-                Toggle(isOn: $model.enabled) { Text(L(model.enabled ? "state.on" : "state.off")).font(.system(size: 13, weight: .semibold)) }.toggleStyle(PlayToggle(look: model.look, style: model.current, plain: true))
-                    .accessibilityLabel("Cat cursor")
-            }.padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 6)
-
-            HStack(alignment: .top, spacing: 18) {
-                VStack(spacing: 12) {
-                    ZStack(alignment: .bottomTrailing) {
-                        ZStack {
-                            Ellipse().fill(Color.black.opacity(0.055)).frame(width: 300, height: 126).offset(y: 74)
-                            StageView(stage: stage, model: model).frame(width: 436, height: 400).offset(y: -20)
-                        }.frame(maxWidth: .infinity).frame(height: 326).clipped()
-                        HStack(spacing: 6) {
-                            Text(L("stage.turn")).font(.system(size: 11)).foregroundStyle(model.look.soft)
-                            Button(L("stage.bones")) { stage.bones.toggle() }.buttonStyle(Pill(look: model.look, on: stage.bones)).disabled(model.current.animal == .picture)
-                        }
+        VStack(spacing: 12) {
+            header
+            GeometryReader { g in
+                HStack(spacing: 14) {
+                    gallery.frame(width: min(222, max(154, g.size.width * 0.174)))
+                    VStack(spacing: 12) {
+                        preview
+                        actions
                     }
-                    Flow { ForEach(Act.allCases) { a in Button(a.label) { stage.toys = model.toy; stage.play(a); model.sound(a) }.buttonStyle(Pill(look: model.look, on: stage.act == a)) } }
-                }.frame(maxWidth: .infinity)
-
-                Settings(model: model, tab: $tab).frame(width: 330)
-            }.padding(.horizontal, 20)
-
-            gallery.padding(.top, 12)
+                    Settings(model: model, stage: stage, tab: $tab)
+                        .frame(width: min(434, max(344, g.size.width * 0.335)))
+                }
+            }
         }
-        .frame(minWidth: 860, minHeight: 690).background(model.look.page).preferredColorScheme(.light).tint(model.look.accent)
-        .onChange(of: model.toy) { _, n in if n != .none { stage.toys = n; stage.play(.play) } }      // show it at once
+        .padding(16).frame(minWidth: 930, minHeight: 610)
+        .background(model.look.page).preferredColorScheme(.light).tint(model.look.accent)
+        .onChange(of: model.current, initial: true) { _, style in stage.sync(style, mode: model.mode) }
+        .onChange(of: model.mode) { _, mode in stage.sync(model.current, mode: mode) }
+        .onChange(of: model.toy) { _, toy in if toy != .none { play(.play, sound: false) } }
         .confirmationDialog(L("delete.ask", ["name": confirmDelete?.name ?? ""]), isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } })) {
             Button(L("delete.title"), role: .destructive) { if let s = confirmDelete { model.remove(s) }; confirmDelete = nil }
         } message: { Text(L("delete.warning")) }
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            StudioBadge(style: model.current, look: model.look).equatable()
+            Text("TinyTails").font(.system(size: 17, weight: .bold))
+            Spacer()
+            looks
+            languages
+            Toggle(isOn: $model.enabled) {
+                Text(L(model.enabled ? "state.on" : "state.off")).font(.system(size: 13, weight: .semibold))
+            }.toggleStyle(PlayToggle(look: model.look, style: model.current, plain: true))
+                .accessibilityLabel("TinyTails").help("⌃⌥⌘C")
+        }.padding(.horizontal, 4)
+    }
+
+    private var preview: some View {
+        let s = model.current
+        return ZStack {
+            StudioScene(look: model.look)
+            GeometryReader { g in
+                let k = min(g.size.width / CGFloat(canvasW), max(0, g.size.height - 70) / 189, 540 / CGFloat(canvasH))
+                Group {
+                    if CommandLine.arguments.contains("--langsheet"), let image = Still.image(s, scale: 2) {
+                        Image(decorative: image, scale: 2).resizable()
+                    } else {
+                        StageView(stage: stage, model: model)
+                    }
+                }.frame(width: CGFloat(canvasW) * k, height: CGFloat(canvasH) * k)
+                 .position(x: g.size.width / 2, y: g.size.height / 2 + 4)
+            }
+            VStack {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(s.title).font(.system(size: 23, weight: .bold, design: .rounded)).help(s.title)
+                        Text(s.animal == .picture ? s.animal.label : s.animal.label + " · " + s.pattern.label)
+                            .font(.system(size: 12)).foregroundStyle(model.look.soft)
+                    }.lineLimit(1).minimumScaleFactor(0.8)
+                    Spacer(minLength: 0)
+                    Button { model.duplicate() } label: { Label(L("gallery.copy"), systemImage: "plus.square.on.square") }
+                        .buttonStyle(Pill(look: model.look))
+                    if !s.isBuiltin {
+                        Button { confirmDelete = s } label: { Image(systemName: "trash") }
+                            .buttonStyle(Pill(look: model.look)).help(L("gallery.delete")).accessibilityLabel(L("gallery.delete"))
+                    }
+                }
+                Spacer()
+                Label(L("stage.turn"), systemImage: "arrow.triangle.2.circlepath")
+                    .font(.system(size: 12, weight: .medium)).foregroundStyle(model.look.soft)
+                    .allowsHitTesting(false)
+            }.padding(16)
+        }.clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func play(_ a: Act, sound: Bool = true) {
+        stage.anim.species = model.current.animal
+        stage.anim.toys = model.toy
+        stage.play(a)
+        if sound { model.sound(a) }
+    }
+
+    private var actions: some View {
+        let s = model.current
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 5), count: 6)
+        return LazyVGrid(columns: columns, spacing: 5) {
+            ForEach(Act.allCases) { a in
+                let hero = a == .bothPaws && s.animal != .picture && s.power != .none
+                let hint = hero ? a.label + " · " + s.power.label : a.label
+                Button { play(a) } label: {
+                    ActionLabel(title: a.label, icon: a.symbol, look: model.look, selected: stage.demo == nil && stage.act == a)
+                }.buttonStyle(.plain).help(hint).accessibilityHint(hint)
+            }
+            Button { stage.bones.toggle() } label: {
+                ActionLabel(title: L("stage.bones"), icon: "cube", look: model.look, selected: stage.bones && s.animal != .picture)
+            }.buttonStyle(.plain).help(L("stage.bones"))
+                .disabled(s.animal == .picture).opacity(s.animal == .picture ? 0.45 : 1)
+        }.padding(9).background(RoundedRectangle(cornerRadius: 16).fill(model.look.card))
     }
 
     /// Which way the settings look and move.
@@ -148,60 +149,143 @@ struct Studio: View {
         Button { speaking.toggle() } label: {
             HStack(spacing: 6) {
                 Text(L("word.meow")).font(.system(size: 11.5, weight: .black, design: .rounded)).lineLimit(1).padding(.horizontal, 9).padding(.bottom, 6).frame(height: 28).background(Bubble().fill(.white)).background(Bubble().stroke(.black.opacity(0.14), lineWidth: 1)).offset(y: 2)
-                Text(Lang.now?.name ?? "English").font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                Text(Lang.now?.name ?? "English").font(.system(size: 13, weight: .semibold)).lineLimit(1).frame(maxWidth: 110)
             }.fixedSize().contentShape(Rectangle())
         }.buttonStyle(.plain).foregroundStyle(.black).padding(.horizontal, 6).accessibilityLabel(L("language.title") + ": " + (Lang.now?.name ?? "English"))
         .popover(isPresented: $speaking, arrowEdge: .bottom) { LanguagePicker(model: model) { speaking = false } }
     }
 
     private var gallery: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Text(L("gallery.title")).font(.system(size: 13, weight: .bold))
+        let styles = model.custom.reversed() + Style.builtins
+        return VStack(spacing: 10) {
+            HStack {
+                Text(L("gallery.title")).font(.system(size: 16, weight: .bold))
+                Text(String(styles.count)).foregroundStyle(model.look.soft)
                 Spacer()
-                Button(L("gallery.surprise")) { model.add(.random()) }.buttonStyle(Pill(look: model.look))
-                Button(L("gallery.copy")) { model.duplicate() }.buttonStyle(Pill(look: model.look))
-                if !model.current.isBuiltin { Button(L("gallery.delete")) { confirmDelete = model.current }.buttonStyle(Pill(look: model.look)) }
-            }.padding(.horizontal, 20)
+            }.padding(.horizontal, 8)
             ScrollViewReader { sc in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(model.custom.reversed() + Style.builtins) { s in
+                ScrollView {
+                    LazyVStack(spacing: 4) {
+                        ForEach(styles) { s in
+                            let selected = s.id == model.selected
                             Button { model.selected = s.id } label: {
-                                VStack(spacing: 2) {
-                                    Image(nsImage: Thumbs.image(s)).frame(width: 78, height: 72)
-                                    Text(s.title).font(.system(size: 11, weight: s.id == model.selected ? .bold : .regular)).lineLimit(1).frame(width: 78).foregroundStyle(s.id == model.selected ? model.look.ink : .black)
-                                }.padding(.vertical, 6).padding(.horizontal, 4)
-                                .background(RoundedRectangle(cornerRadius: 12).fill(s.id == model.selected ? model.look.accent : model.look.card)).contentShape(Rectangle())
-                            }.buttonStyle(.plain).id(s.id).accessibilityLabel(s.title).accessibilityAddTraits(s.id == model.selected ? .isSelected : [])
+                                HStack(spacing: 4) {
+                                    Image(nsImage: Thumbs.image(s, 44)).frame(width: 44, height: 44)
+                                    Text(s.title).font(.system(size: 12, weight: selected ? .bold : .medium))
+                                        .lineLimit(1).minimumScaleFactor(0.8)
+                                    Spacer(minLength: 0)
+                                }.padding(3)
+                                    .foregroundStyle(selected ? model.look.ink : .black)
+                                    .background(RoundedRectangle(cornerRadius: 11).fill(selected ? model.look.accent : .clear))
+                                    .contentShape(Rectangle())
+                            }.buttonStyle(.plain).id(s.id).help(s.title).accessibilityLabel(s.title)
+                                .accessibilityAddTraits(selected ? .isSelected : [])
                         }
-                    }.padding(.horizontal, 20).padding(.bottom, 16)
-                }.onAppear { let first = CommandLine.arguments.contains("--film") ? "voltpaw" : model.selected; DispatchQueue.main.async { sc.scrollTo(first, anchor: .center) } }
-                .onChange(of: model.selected) { _, n in withAnimation { sc.scrollTo(n, anchor: .center) } }
+                    }
+                }.onAppear {
+                    let first = CommandLine.arguments.contains("--film") ? "voltpaw" : model.selected
+                    DispatchQueue.main.async { sc.scrollTo(first, anchor: .center) }
+                }
+                .onChange(of: model.selected) { _, n in withAnimation { sc.scrollTo(n) } }
             }
+            Button { model.add(.random()) } label: {
+                Label(L("gallery.surprise"), systemImage: "shuffle")
+                    .font(.system(size: 12, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.75)
+                    .frame(maxWidth: .infinity).frame(height: 32)
+                    .background(Capsule().fill(model.look.tile)).contentShape(Capsule())
+            }.buttonStyle(.plain)
+        }.padding(.horizontal, 9).padding(.vertical, 12)
+            .background(RoundedRectangle(cornerRadius: 16).fill(model.look.card))
+    }
+}
+
+private struct StudioBadge: View, Equatable {
+    let style: Style, look: Look
+    var body: some View {
+        let badge = Still.badge(style, px: 72, look: look)
+        Image(nsImage: badge.map { NSImage(cgImage: $0, size: NSSize(width: 36, height: 36)) } ?? NSImage())
+            .accessibilityHidden(true)
+    }
+}
+
+private extension Act {
+    var symbol: String {
+        switch self {
+        case .idle: return "cat"
+        case .walk: return "pawprint"
+        case .run: return "figure.run"
+        case .sit: return "dog"
+        case .loading: return "timer"
+        case .sleep: return "moon.zzz"
+        case .wake: return "sun.max"
+        case .leftPaw: return "hand.raised"
+        case .rightPaw: return "hand.raised.fill"
+        case .bothPaws: return "hands.clap"
+        case .drag: return "arrow.up.and.down.and.arrow.left.and.right"
+        case .fall: return "tornado"
+        case .purr: return "heart"
+        case .stretch: return "figure.flexibility"
+        case .meow: return "bubble.left"
+        case .roll: return "arrow.clockwise"
+        case .play: return "soccerball"
         }
+    }
+}
+
+private struct ActionLabel: View {
+    let title: String, icon: String, look: Look, selected: Bool
+    var body: some View {
+        VStack(spacing: 4) {
+            Image(systemName: icon).font(.system(size: 16))
+            Text(title).font(.system(size: 11, weight: selected ? .semibold : .regular))
+                .lineLimit(1).minimumScaleFactor(0.7)
+        }.padding(.horizontal, 2).frame(maxWidth: .infinity).frame(height: 49)
+            .background(RoundedRectangle(cornerRadius: 10).fill(selected ? look.accent : look.tile))
+            .foregroundStyle(selected ? look.ink : .black).contentShape(Rectangle())
+            .accessibilityElement(children: .ignore).accessibilityLabel(title)
+            .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
 /// The settings, a few at a time. The tabs are drawn from the character itself.
 struct Settings: View {
     @ObservedObject var model: Model
+    @ObservedObject var stage: Stage
     @Binding var tab: Int
-    static let tabs: [(key: String, part: Bit)] = [("edit.coat", .coat), ("edit.face", .pupilSize), ("edit.shape", .ears), ("edit.extras", .extras), ("edit.sticker", .edge), ("tab.cursor", .size)]
+    static let tabs: [(key: String, part: Bit?)] = [
+        ("edit.coat", .coat), ("edit.face", .pupilSize), ("edit.shape", .ears),
+        ("edit.extras", .extras), ("edit.sticker", .edge), ("tab.settings", nil)
+    ]
+
     var body: some View {
         let pic = model.current.animal == .picture, open = pic && (1...3).contains(tab) ? 0 : tab, look = model.look
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 9) {
+            ModePicker(model: model).padding(.horizontal, 12).padding(.top, 12)
+            HStack(spacing: 5) {
                 ForEach(Array(Self.tabs.enumerated()).filter { !pic || !(1...3).contains($0.offset) }, id: \.offset) { i, t in
-                    Button { tab = i } label: { BitView(part: t.part, f: 0.62, style: model.current, side: 34).frame(maxWidth: .infinity).frame(height: 44).background(RoundedRectangle(cornerRadius: 14).fill(open == i ? look.accent : look.card)).contentShape(Rectangle()) }
-                        .buttonStyle(.plain).help(L(t.key)).accessibilityLabel(L(t.key)).accessibilityAddTraits(open == i ? .isSelected : [])
+                    Button { tab = i } label: {
+                        VStack(spacing: 2) {
+                            if let part = t.part {
+                                BitView(part: part, f: 0.62, style: model.current, side: 29)
+                            } else {
+                                Image(systemName: "gearshape").font(.system(size: 19)).frame(height: 29)
+                            }
+                            Text(L(t.key)).font(.system(size: 11)).lineLimit(1).minimumScaleFactor(0.72)
+                        }.padding(.horizontal, 2).frame(maxWidth: .infinity).frame(height: 55)
+                            .foregroundStyle(open == i ? look.ink : .black)
+                            .background(RoundedRectangle(cornerRadius: 10).fill(open == i ? look.accent : look.tile))
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain).help(L(t.key)).accessibilityLabel(L(t.key)).accessibilityAddTraits(open == i ? .isSelected : [])
                 }
-            }
-            VStack(alignment: .leading, spacing: 0) {
-                Text(L(Self.tabs[open].key)).font(.system(size: 15, weight: .bold)).padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 2).accessibilityAddTraits(.isHeader)
-                ScrollView { Group { if open == 5 { CursorSettings(model: model) } else { StyleEditor(model: model, tab: open) } }.padding(14) }.id(open)
-            }.background(RoundedRectangle(cornerRadius: 16).fill(look.card))
-        }
+            }.padding(.horizontal, 10)
+            Divider()
+            ScrollView {
+                Group {
+                    if open == 5 { CursorSettings(model: model, stage: stage) }
+                    else { StyleEditor(model: model, tab: open) }
+                }.padding(.horizontal, 16).padding(.top, 5).padding(.bottom, 14)
+            }.id(open == 5 ? model.mode.rawValue : String(open))
+        }.background(RoundedRectangle(cornerRadius: 16).fill(look.card))
     }
 }
 
@@ -211,7 +295,9 @@ struct StyleEditor: View {
     @State private var shown: Style?
     @State private var wait: DispatchWorkItem?       // the pictures on the tiles follow a moment later, so dragging stays smooth
     private func bind<T>(_ k: WritableKeyPath<Style, T>) -> Binding<T> { Binding(get: { model.current[keyPath: k] }, set: { v in model.edit { $0[keyPath: k] = v } }) }
-    private func color(_ t: String, _ k: WritableKeyPath<Style, String>) -> some View { Swatches(label: t, look: model.look, hex: bind(k)) }
+    private func color(_ t: String, _ k: WritableKeyPath<Style, String>) -> some View {
+        Swatches(model: model, label: t, key: k)
+    }
     private func slider(_ t: String, _ p: Bit, _ k: WritableKeyPath<Style, Float>, _ r: ClosedRange<Double>) -> some View {
         PlaySlider(label: t, part: p, look: model.look, style: model.current, range: r, value: Binding(get: { Double(model.current[keyPath: k]) }, set: { v in model.edit { $0[keyPath: k] = Float(v) } }))
     }
@@ -270,18 +356,80 @@ struct StyleEditor: View {
 
 struct CursorSettings: View {
     @ObservedObject var model: Model
+    @ObservedObject var stage: Stage
+    private var pointer: Bool { model.mode == .pointer }
     private func slider(_ t: String, _ p: Bit, _ b: Binding<Double>, _ r: ClosedRange<Double>, _ done: (() -> Void)? = nil) -> some View { PlaySlider(label: L(t), part: p, look: model.look, style: model.current, range: r, value: b, done: done) }
     private func toggle(_ t: String, _ b: Binding<Bool>) -> some View { Toggle(isOn: b) { Text(L(t)) }.toggleStyle(PlayToggle(look: model.look, style: model.current)) }
+
+    private func note(_ key: String) -> some View {
+        Text(L(key)).font(.system(size: 11.5)).foregroundStyle(.black.opacity(0.65))
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func rate(_ key: String, _ selection: Binding<Int>, allowDisplay: Bool = false) -> some View {
+        HStack {
+            Text(L(key)).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Picker(L(key), selection: selection) {
+                if allowDisplay { Text(L("fps.display")).tag(FrameClock.followDisplay) }
+                ForEach(FrameClock.limits, id: \.self) { fps in Text("\(fps) FPS").tag(fps) }
+            }.labelsHidden().frame(width: 152)
+        }
+    }
+
+    private func previewChoice(_ key: String, _ edge: WindowEdge) -> some View {
+        let selected = stage.demo?.edge == edge
+        return Button { stage.preview(edge, style: model.current) } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "play.fill").font(.system(size: 10))
+                Text(L(key)).lineLimit(1).minimumScaleFactor(0.7)
+            }.padding(.horizontal, 5).frame(maxWidth: .infinity).frame(height: 32)
+                .background(RoundedRectangle(cornerRadius: 9).fill(selected ? model.look.accent : model.look.tile))
+                .foregroundStyle(selected ? model.look.ink : .black).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(L(key)).accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    @ViewBuilder private var windowControls: some View {
+        if RigRegistry.forSpecies(model.current.animal).canBrace {
+            note("mode.autonomousHint")
+            Text(L("mode.preview")).fontWeight(.semibold)
+            HStack(spacing: 6) {
+                previewChoice("mode.previewSide", .left)
+                previewChoice("mode.previewTop", .top)
+                previewChoice("mode.previewBottom", .bottom)
+            }
+        } else {
+            note("mode.stickerHint")
+        }
+        Divider()
+    }
+
+    private var toys: some View {
+        Tiles(label: L(pointer ? "toy.title" : "mode.toys"), look: model.look, tint: model.look.accent,
+              items: Plaything.allCases.map { k in
+                  .init(id: k.rawValue, label: k.label, picture: Plaything.picture(k, 46), on: k == model.toy, pick: { model.toy = k })
+              }, across: 3)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            slider("cursor.size", .size, $model.size, 36...150); slider("cursor.opacity", .opacity, $model.opacity, 0.3...1)
+            if !pointer { windowControls }
+            slider("cursor.size", .size, $model.size, 36...150)
+            slider("cursor.opacity", .opacity, $model.opacity, 0.3...1)
             Divider()
-            Tiles(label: L("toy.title"), look: model.look, tint: model.look.accent, items: Plaything.allCases.map { k in .init(id: k.rawValue, label: k.label, picture: Plaything.picture(k, 46), on: k == model.toy, pick: { model.toy = k }) }, across: 3)
-            Text(L("toy.note")).font(.system(size: 11.5)).foregroundStyle(.black.opacity(0.65)).fixedSize(horizontal: false, vertical: true)
+            rate("fps.desktop", $model.desktopFps)
+            rate("fps.preview", $model.previewFps, allowDisplay: true)
+            note("fps.note")
             Divider()
-            toggle("cursor.hideArrow", $model.hidePointer)
-            toggle("cursor.dot", $model.showDot).disabled(!model.hidePointer)
-            toggle("cursor.typing", $model.hideTyping); toggle("cursor.naps", $model.naps)
+            toys
+            if pointer { note("toy.note") }
+            Divider()
+            if pointer {
+                toggle("cursor.hideArrow", $model.hidePointer)
+                toggle("cursor.dot", $model.showDot).disabled(!model.hidePointer)
+                toggle("cursor.typing", $model.hideTyping)
+            }
+            toggle(pointer ? "cursor.naps" : "mode.naps", $model.naps)
             Divider()
             toggle("cursor.sounds", Binding(get: { model.sounds }, set: { model.sounds = $0; model.sound(.meow) }))
             slider("cursor.volume", .volume, $model.soundVolume, 0.05...1) { model.sound(.meow) }.disabled(!model.sounds).opacity(model.sounds ? 1 : 0.45)
@@ -289,8 +437,10 @@ struct CursorSettings: View {
             toggle("cursor.login", Binding(get: { model.atLogin }, set: { model.atLogin = $0 }))
             if let e = model.loginError { Text(e).font(.system(size: 11)).foregroundStyle(.red) }
             Divider()
-            Text(L("cursor.reactsTitle")).font(.system(size: 12.5, weight: .bold))
-            Text(["click", "drag", "scroll", "volume", "gentle", "hard", "opening", "alone"].map { L("reacts.\($0)") }.joined(separator: "\n")).font(.system(size: 12)).lineSpacing(4).foregroundStyle(.black.opacity(0.65))
+            if pointer {
+                Text(L("cursor.reactsTitle")).font(.system(size: 12.5, weight: .bold))
+                Text(["click", "drag", "scroll", "volume", "gentle", "hard", "opening", "alone"].map { L("reacts.\($0)") }.joined(separator: "\n")).font(.system(size: 12)).lineSpacing(4).foregroundStyle(.black.opacity(0.65))
+            }
             Text(L("cursor.shortcut", ["keys": "Control-Option-Command-C"])).font(.system(size: 12)).foregroundStyle(.black.opacity(0.65))
         }.font(.system(size: 12.5, weight: .medium)).foregroundStyle(.black).frame(maxWidth: .infinity, alignment: .leading)
     }

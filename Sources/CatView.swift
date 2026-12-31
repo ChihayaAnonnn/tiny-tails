@@ -10,6 +10,8 @@ private final class FXLayer: CALayer {
 final class CatView: NSView {
     private let metal = CAMetalLayer(), sticker = CALayer(), stickerShadow = CAShapeLayer(), fx = FXLayer()
     private var fxShown = false
+    private var cache = FrameCache()
+    var trace: FrameTrace?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -26,23 +28,38 @@ final class CatView: NSView {
     private func arrange() {
         let k = window?.backingScaleFactor ?? 2, size = CGSize(width: bounds.width * k, height: bounds.height * k)
         guard metal.frame != bounds || metal.drawableSize != size else { return }
+        cache.clear()
         metal.frame = bounds; metal.contentsScale = k; metal.drawableSize = size
         fx.frame = bounds; fx.contentsScale = k
     }
 
-    func render(_ a: Animator, _ s: Style, bones: Bool = false) {
-        guard bounds.width > 4 else { return }
+    @discardableResult
+    func render(_ a: Animator, _ s: Style, bones: Bool = false, frame: RigFrame? = nil) -> Bool {
+        guard bounds.width > 4, bounds.height > 4 else { return false }
+        let start = trace == nil ? 0 : CACurrentMediaTime()
         CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
         arrange()
-        let f = buildRig(a.pose, style: s, heading: a.heading + a.spin, eyes: a.eyes, spinner: a.act == .loading ? frac(a.time * 1.1) : -1, time: a.time, wind: a.wind)
+        let f = frame ?? rigFrame(a, s)
         let pic = s.animal == .picture
-        metal.isHidden = pic; sticker.isHidden = !pic; stickerShadow.isHidden = !pic
-        if pic { drawSticker(a, s) } else { Renderer.shared.draw(f, in: metal) }
         let want = Effects.active(a) || (bones && !pic)
+        if !pic && !want && !fxShown && (a.act == .idle || a.act == .sit) {
+            if cache.reuse(f, s, scale: Float(metal.drawableSize.width) / canvasW) {
+                trace?.record(start, path: "reuse")
+                return false
+            }
+        } else { cache.clear() }
+        metal.isHidden = pic; sticker.isHidden = !pic; stickerShadow.isHidden = !pic
+        if pic { drawSticker(a, s); trace?.record(start, path: "sticker") }
+        else if !Renderer.shared.draw(f, in: metal, trace: trace, start: start) {
+            cache.clear()
+            trace?.record(start, path: "dropped")
+            return false
+        }
         if want { fx.paint = { Effects.draw($0, a, f, s, bones: bones && !pic) }; fx.setNeedsDisplay(); fx.displayIfNeeded() }
         else if fxShown { fx.paint = nil; fx.setNeedsDisplay(); fx.displayIfNeeded() }
         fx.zPosition = a.act == .play && sin(a.heading) > 0.1 ? -1 : 1      // a toy on the far side goes behind the cat
         fxShown = want
+        return true
     }
 
     private func drawSticker(_ a: Animator, _ s: Style) {
