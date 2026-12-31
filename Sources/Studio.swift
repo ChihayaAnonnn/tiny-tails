@@ -1,5 +1,9 @@
 import SwiftUI
 
+// Use the property wrapper even when the SDK also declares a State macro
+// whose SwiftUIMacros plug-in is absent from Command Line Tools.
+typealias ViewState<Value> = SwiftUI.State<Value>
+
 struct Pill: ButtonStyle {
     let look: Look
     var fill: Color? = nil
@@ -27,9 +31,9 @@ enum Thumbs {
 struct Studio: View {
     @ObservedObject var model: Model
     @StateObject var stage = Stage()
-    @State var tab = CommandLine.arguments.contains("--cursortab") ? 5 : 0
-    @State private var confirmDelete: Style?
-    @State private var speaking = false
+    @ViewState var tab = CommandLine.arguments.contains("--cursortab") ? 5 : 0
+    @ViewState private var confirmDelete: Style?
+    @ViewState private var speaking = false
 
     var body: some View {
         VStack(spacing: 12) {
@@ -137,9 +141,21 @@ struct Studio: View {
     private var looks: some View {
         HStack(spacing: 2) {
             ForEach(Look.allCases) { k in
+                let selected = model.look == k
+                let title = L("look.title") + ": " + L("look.\(k.rawValue)")
+                let fill: Color = selected ? .white : .clear
+                let shade: Color = .black.opacity(selected ? 0.2 : 0)
                 Button { withAnimation(.easeOut(duration: 0.15)) { model.look = k } } label: {
-                    Group { if k == .yarn { Ball(side: 22) } else { BitView(part: .ears, f: 0.8, style: model.current, side: 24) } }.frame(width: 36, height: 28).background(Capsule().fill(model.look == k ? .white : .clear).shadow(color: .black.opacity(model.look == k ? 0.2 : 0), radius: 1.5, y: 0.5)).contentShape(Capsule())
-                }.buttonStyle(.plain).help(L("look.title") + ": " + L("look.\(k.rawValue)")).accessibilityLabel(L("look.title") + ": " + L("look.\(k.rawValue)")).accessibilityAddTraits(model.look == k ? .isSelected : [])
+                    Group {
+                        if k == .yarn { Ball(side: 22) }
+                        else { BitView(part: .ears, f: 0.8, style: model.current, side: 24) }
+                    }
+                    .frame(width: 36, height: 28)
+                    .background(Capsule().fill(fill).shadow(color: shade, radius: 1.5, y: 0.5))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain).help(title).accessibilityLabel(title)
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }.padding(2).background(Capsule().fill(.black.opacity(0.08)))
     }
@@ -292,8 +308,8 @@ struct Settings: View {
 struct StyleEditor: View {
     @ObservedObject var model: Model
     let tab: Int
-    @State private var shown: Style?
-    @State private var wait: DispatchWorkItem?       // the pictures on the tiles follow a moment later, so dragging stays smooth
+    @ViewState private var shown: Style?
+    @ViewState private var wait: DispatchWorkItem?       // the pictures on the tiles follow a moment later, so dragging stays smooth
     private func bind<T>(_ k: WritableKeyPath<Style, T>) -> Binding<T> { Binding(get: { model.current[keyPath: k] }, set: { v in model.edit { $0[keyPath: k] = v } }) }
     private func color(_ t: String, _ k: WritableKeyPath<Style, String>) -> some View {
         Swatches(model: model, label: t, key: k)

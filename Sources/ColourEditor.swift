@@ -74,7 +74,7 @@ struct ColourDraft {
 struct Swatches: View {
     @ObservedObject var model: Model
     let label: String, key: WritableKeyPath<Style, String>
-    @State private var editing = false
+    @ViewState private var editing = false
     private static let all = ["050505", "FFFFFF", "8A5A3C", "F08A2C", "F3CB57", "D8382E", "F2A0B5", "8E4FD0", "3E86D0"]
     static let hues = (0...6).map { Color(hue: Double($0) / 6, saturation: 1, brightness: 1) }
 
@@ -108,9 +108,9 @@ struct Swatches: View {
 private struct ColourEditor: View {
     @ObservedObject var model: Model
     let title: String, key: WritableKeyPath<Style, String>
-    @State private var original: Style
-    @State private var draft: ColourDraft
-    @State private var portrait: NSImage?
+    @ViewState private var original: Style
+    @ViewState private var draft: ColourDraft
+    @ViewState private var portrait: NSImage?
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focus: Bool
     private static let names = ["HEX", "R", "G", "B"]
