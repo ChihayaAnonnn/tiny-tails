@@ -1028,12 +1028,14 @@ static class SelfTest
         {
             a.Species = style.animal;
             a.play(act); a.seek(time);
-            for (int i = 0; i < 20; i++)
+            // Present is nonblocking. Give a busy compositor time to drain its queue.
+            var timeout = System.Diagnostics.Stopwatch.StartNew();
+            do
             {
                 var result = pet.Draw(a, style, width, 160, .72f, -.25f, -.5f, opacity);
                 if (result != PetFrame.Dropped) return result;
-                Thread.Sleep(5);
-            }
+                Thread.Sleep(20);
+            } while (timeout.ElapsedMilliseconds < 2000);
             return PetFrame.Dropped;
         }
 
@@ -1575,19 +1577,33 @@ static class SelfTest
         }
         Check("switches languages while open", bad == null && model.custom.Count == 0, bad); step = "language menu"; var menu = s.Languages(); Check("the picker lists every language", Studio.Count(menu, "language") == Lang.All.Count + 1, Studio.Count(menu, "language")); s.OpenLanguages(true); Wait(0.3); Check("the picker opens", s.LanguagesOpen); if (!offscreen) Shot(Path.Combine(dir, "picker-screen.png")); s.OpenLanguages(false); Wait(0.3); Check("the picker closes", !s.LanguagesOpen && bad == null, bad); model.Speak("en");
         step = "hero preview";
-        model.Speak("zh-Hans"); model.Select("frostbun"); s.OpenTab(3); s.TestMove(Act.run); Wait(.65);
-        Check("Frostbun preview emits ice", s.PreviewVisible && s.PreviewLit);
+        // Parallel Studio instances can miss several WPF render callbacks on software GPUs.
+        bool WaitForTrail(float previousTime)
+        {
+            var timeout = System.Diagnostics.Stopwatch.StartNew();
+            Wait(.3);
+            while (s.Preview.time == previousTime || !s.PreviewVisible || !s.PreviewLit)
+            {
+                if (timeout.ElapsedMilliseconds >= 3000) return false;
+                Wait(.05);
+            }
+            return true;
+        }
+        model.Speak("zh-Hans"); model.Select("frostbun"); s.OpenTab(3); s.TestMove(Act.run);
+        Check("Frostbun preview emits ice", WaitForTrail(s.Preview.time));
         long previewBytes = Renderer.ReadbackBytes;
         float previewTime = s.Preview.time;
-        Wait(.3);
+        bool advanced = WaitForTrail(previewTime);
         Check("animated Studio pet and trail submit without pixel readback",
-            s.PreviewVisible && s.PreviewLit && s.Preview.time != previewTime && Renderer.ReadbackBytes == previewBytes);
+            advanced && Renderer.ReadbackBytes == previewBytes,
+            $"advanced={advanced}, readback={Renderer.ReadbackBytes - previewBytes}");
         foreach (var (id, species) in new[] { ("voltpaw", Animal.cat), ("novahound", Animal.dog),
             ("bouldor", Animal.bear), ("duskclaw", Animal.cat), ("emberfox", Animal.fox), ("frostbun", Animal.bunny) })
         {
-            model.Select(id); Wait(.3);
+            model.Select(id);
+            bool lit = WaitForTrail(s.Preview.time);
             Check(id + " keeps running with its own skeleton", s.Preview.species == species &&
-                s.Preview.move == Act.run && s.PreviewVisible && s.PreviewLit);
+                s.Preview.move == Act.run && lit, $"preview={s.Preview}, trail={lit}");
             s.Snap(Path.Combine(dir, $"studio-{id}.png"));
         }
         s.TestMove(Act.bothPaws); Wait(.32);
